@@ -1,0 +1,13 @@
+listen: "127.0.0.1:8080"
+public_url: "http://127.0.0.1:8080"
+data_dir: "./data"
+cookie_secret_file: "./cookie-secret"
+min_free_bytes: 0
+spaces:
+  example:
+    tokens:
+      - id: local
+        hash: "sha256:REPLACE"
+    default_ttl: "7d"
+    max_ttl: "30d"
+    allow_scripts: true

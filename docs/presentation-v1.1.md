@@ -1,6 +1,6 @@
 # Template / Style separation
 
-This supersedes the presentation subsection of design-v1.md. The rest of v1.0 remains unchanged.
+For the overall design, see [architecture.md](architecture.md).
 
 ## Contract
 

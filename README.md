@@ -1,79 +1,121 @@
 # xshr
 
-Lightweight, self-hosted artifact sharing for humans and agents. One Go binary, local files, expiring links and embedded report templates.
+Lightweight, self-hosted artifact sharing for humans and AI agents. Publish Markdown, reports, interactive HTML and files to a private, expiring link.
 
-## Ask your AI agent
+![Example of an interactive xshr report](docs/report-example.png)
 
-Copy this prompt into your coding agent:
+- One Go binary and local files; no database or Redis.
+- Document-level secret links, configurable TTL, rotation and deletion.
+- Built-in report layouts, independent themes, syntax highlighting, charts and diagrams.
+- CLI with machine-readable JSON and a reusable [agent publishing skill](skills/publish/SKILL.md).
+- Self-host on a small VPS or run locally without Docker.
 
-> Read https://github.com/sincerefly/xshr and help me share my first report.
-> If a server is already configured, run `xshr doctor --json` and follow
-> `skills/publish/SKILL.md`. If the check fails, explain why before changing anything.
-> If I need a new server, confirm the host and domain with me, then use the
-> README and `deploy/` examples to set it up. Verify the new server with a
-> disposable report. Check that the full link works and a fresh browser
-> without the key cannot read it, then delete the test share.
-> Keep credentials out of chat and Git. Show me the dry-run file list,
-> publish only approved files, and return the full link and expiry privately.
+## Install
 
-See the [publishing skill](skills/publish/SKILL.md) and [server configuration](deploy/server.example.yaml).
+Download a binary and verify its SHA256 checksum from [Releases](https://github.com/sincerefly/xshr/releases), or install using Go 1.26+:
 
-## Install and deploy
-
-See the [deployment guide](docs/deploy.md), [configuration reference](docs/configuration.md) and [CLI contract](docs/cli.md).
-
-Build from source (or install a tagged version with `go install github.com/sincerefly/xshr/cmd/xshr@VERSION` once a release is available).
-
-## Build
-
-Go 1.25+, Linux server. CLI also intended for macOS (verify target platform before release).
 ```sh
-go build -o xshr ./cmd/xshr
-go test ./...
-./xshr token generate
+go install github.com/sincerefly/xshr/cmd/xshr@v0.1.0
 ```
 
-Copy deploy/server.example.yaml to a private server.local.yaml. Generate separate publishing and administrator tokens and insert their hashes; save only the client token in the environment. Create a random 32-byte cookie secret with a cryptographic RNG, mount it read-only and ensure UID 65532 can read config and secret. For direct use, change listen to 127.0.0.1:8080 and set data_dir and cookie_secret_file to writable/readable local paths. For Compose, run `cd deploy && docker compose up -d --build`. Terminate HTTPS using the included Caddy example and disable query-string logging at every proxy. Do not expose the data directory.
+For a server container: `docker pull ghcr.io/sincerefly/xshr:v0.1.0`.
+To try the unreleased development branch, use `go install github.com/sincerefly/xshr/cmd/xshr@main`.
+
+## Five-minute local trial
+
+With the binary on your PATH, run in a fresh private directory. No domain or Caddy is needed. Requires OpenSSL and curl.
 
 ```sh
-export XSHR_SERVER=https://share.example.com
+mkdir xshr-trial && cd xshr-trial
+umask 077
+curl -fsS https://raw.githubusercontent.com/sincerefly/xshr/main/deploy/local.example.yaml -o server.local.yaml
+openssl rand -out cookie-secret 32
+xshr token generate
+```
+
+Copy only the generated hash into `server.local.yaml` in place of `sha256:REPLACE` (use the complete hash). Keep the token private.
+
+```sh
+xshr serve --config server.local.yaml
+```
+
+In a second terminal, configure the client and supply the token privately (e.g. with `read -rs XSHR_TOKEN` in Bash), then export it:
+
+```sh
+export XSHR_SERVER=http://127.0.0.1:8080
 export XSHR_SPACE=example
-# Set XSHR_TOKEN via a private secret provider.
-xshr doctor
-xshr template example report > report.html
-xshr publish report.html --template report --ttl 7d --json
-xshr list --json
-xshr info ID
-xshr update ID report.html --template report
-xshr rotate ID
-xshr delete ID
+export XSHR_TOKEN
+xshr doctor --json
+printf '# Hello xshr\n\nA disposable report.\n' > hello.md
+xshr publish hello.md --template report --ttl 1d --json
 ```
 
-Use the initial full URL, including its secret query parameter, when sharing. The browser exchanges it for a short-lived path-scoped cookie and redirects to a clean URL. Anyone holding the original link can read the entire share. It must never be logged or pasted in public channels. Use `?raw=1` or the read key as a Bearer credential to download the original. Existing readers can see updates until expiry or rotation. Deletion and TTL prevent new access but cannot revoke already downloaded data.
+Open the full returned URL. Verify the clean URL is inaccessible in a fresh browser.
+Delete the trial share with `xshr delete ID` and stop the server with Ctrl-C.
+The local trial is intentionally loopback-only.
 
-Templates include default, report, dashboard, minimal and none. Template content uses a restricted semantic HTML subset; independent HTML is sandboxed with local scripts and offline data only. No external API access, ES modules or browser persistent storage. See docs/design-v1.md. GC runs on startup and every 30 minutes by default. For manual GC, set XSHR_ADMIN_TOKEN and use xshr gc --dry-run.
+## Deploy
 
-Back up data and config together before upgrading. Stop the server before manual data edits. Never restore an old snapshot without considering resurrected links.
+See [Docker Compose and systemd deployment](docs/deploy.md), [configuration](docs/configuration.md) and [CLI contract](docs/cli.md). The Compose example uses the versioned GHCR image by default; a source-build override is provided.
 
-For opaque-origin browser compatibility, local image, classic script and stylesheet files directly referenced by HTML are inlined when published. Relative files must stay inside the entry's own directory. CSS nested URLs, module scripts and remote URLs are not supported by the initial bundler. Originals remain available as downloads. A global per-minute failure limiter protects the small service, so sustained invalid requests may temporarily rate-limit legitimate traffic.
+## Use with an AI agent
 
-### Independent templates and styles
+You do not need to deploy or learn every CLI command yourself. Give your coding agent this repository and a goal:
+
+> Read https://github.com/sincerefly/xshr. Help me share a report. If a server is
+> already configured, run `xshr doctor --json` and follow `skills/publish/SKILL.md`.
+> Otherwise confirm the host and domain before deploying using the documented
+> examples. Show me the dry-run file list; publish only approved files. Verify
+> the full link works and a fresh browser without the key cannot read it.
+> Keep credentials out of chat and Git; return the full link and expiry privately.
+
+Use the [publishing skill](skills/publish/SKILL.md) in agent-ewp or any compatible
+agent workflow. Structured JSON diagnostics help the agent fix invalid input.
+
+## Presentation
 
 ```sh
 xshr template list
 xshr style list
-xshr template source report > layout.html
-xshr style example nord > custom.css
+xshr template example report > report.html
+xshr publish report.html --template report --ttl 7d --json
 xshr publish notes.md --template report --style nord
-xshr publish notes.md --template report --style-file custom.css
-xshr publish notes.md --template-file layout.html --style light
 xshr publish notes.md --template-file layout.html --style-file custom.css
+xshr publish ./app --template none
 ```
 
 A custom layout is a managed HTML fragment containing exactly one
-`<!-- xshr:content -->` slot inside main, article, section or div. Custom CSS
-overrides the shared component rules and must be self-contained. Each source
-file is at most 5 MB (5,000,000 bytes) and the files are stored privately with the rendered
-revision. Omitted template and style options on update retain the prior choices,
-including custom sources. For standalone scripted apps keep using
-`--template none` (style none). See docs/presentation-v1.1.md.
+`<!-- xshr:content -->` slot inside main, article, section or div.
+Custom CSS must be self-contained. Each source file is at most 5 MB
+(5,000,000 bytes). Omitted template/style on update retains the original choices.
+See [presentation details](docs/presentation-v1.1.md).
+
+## Security and limits
+
+Anyone holding a full share URL can read all files in that share. A browser
+exchanges the key for a scoped cookie; the clean URL alone grants no access.
+Keep links private and out of logs. Expiry, rotation and deletion cannot revoke
+downloaded copies. Use HTTPS outside local development and do not expose the
+data directory.
+
+Managed pages are sanitized and only trusted embedded scripts are authorized.
+Standalone HTML is sandboxed; external images, CDN scripts, remote APIs, ES
+modules and persistent browser storage are not supported. Local referenced
+assets are inlined, and originals can be downloaded using `?raw=1` or a read
+key as a Bearer credential. A global failure limiter may temporarily affect
+legitimate traffic during sustained invalid requests.
+
+GC runs at startup and every 30 minutes by default. Back up data and config
+together and stop the server before manual edits. See [architecture](docs/architecture.md)
+and [security policy](SECURITY.md).
+
+## Development
+
+```sh
+go build ./cmd/xshr
+go test -race ./...
+go vet ./...
+```
+
+MIT licensed; embedded third-party notices are included under
+[internal/render/assets](internal/render/assets).

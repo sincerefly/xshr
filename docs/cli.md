@@ -17,3 +17,5 @@ Use `--json` for compact JSON on stdout. Successful commands keep their existing
 `update ID PATH --json` returns updated metadata without a URL; the original URL stays valid until rotated, expired or deleted. Never rotate just to obtain a URL. For unknown write outcomes, inspect list/info before retrying. `list --json` returns items and next_cursor; use `list --cursor VALUE --json` for the next page. An invalid cursor requires starting the listing again. Pagination reflects the current live collection, not a frozen snapshot.
 
 A dry-run prints the local manifest without uploading or verifying remote quotas. Review the file list and avoid publishing secrets. See [skill](../skills/publish/SKILL.md).
+
+Rendering errors use `render_failed` with a safe `detail` code, such as `missing_resource`, `unsupported_image_reference`, or `unsupported_element`. Correct the content before retrying. Remote image URLs must be replaced with local assets.

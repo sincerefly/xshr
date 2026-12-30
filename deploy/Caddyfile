@@ -1,4 +1,5 @@
 share.example.com {
     # Do not enable access logs containing request URLs.
+    encode zstd gzip
     reverse_proxy 127.0.0.1:8080
 }

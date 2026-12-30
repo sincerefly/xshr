@@ -1,4 +1,4 @@
-FROM golang:1.25.5 AS build
+FROM golang:1.26.12 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -9,6 +9,8 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-X github.com/sincerefly/xshr/int
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* && mkdir /data && chown 65532:65532 /data
 COPY --from=build /xshr /usr/local/bin/xshr
+COPY LICENSE /usr/share/licenses/xshr/LICENSE
+COPY internal/render/assets/*.LICENSE internal/render/assets/*.NOTICE internal/render/assets/VERSIONS.txt /usr/share/licenses/xshr/
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["xshr"]

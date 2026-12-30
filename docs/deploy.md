@@ -15,9 +15,9 @@ From a fresh clone:
 ```sh
 git clone https://github.com/sincerefly/xshr.git
 cd xshr
-docker compose -f deploy/compose.yaml build
-docker run --rm xshr:local token generate --json
-docker run --rm xshr:local token generate --json
+docker compose -f deploy/compose.yaml pull
+docker run --rm ghcr.io/sincerefly/xshr:v0.1.0 token generate --json
+docker run --rm ghcr.io/sincerefly/xshr:v0.1.0 token generate --json
 ```
 
 Run token generation in a private terminal or capture its output directly into a protected secret store. Assign the two outputs to publisher and administrator respectively. Put only their hash values in the server config. Keep the original publishing token client-side, and the administrator token separately.
@@ -36,7 +36,7 @@ Edit the local YAML: replace the placeholders with the token hashes, set `public
 ```sh
 sudo chgrp 65532 deploy/server.local.yaml deploy/secrets/xshr-cookie
 sudo chmod 640 deploy/server.local.yaml deploy/secrets/xshr-cookie
-docker compose -f deploy/compose.yaml up -d
+docker compose -f deploy/compose.yaml up -d --no-build
 curl -fsS http://127.0.0.1:8080/readyz
 ```
 
@@ -46,7 +46,7 @@ Install a reverse proxy rule equivalent to [Caddyfile](../deploy/Caddyfile), wit
 
 ## Client and verification
 
-Build the client from the same revision with Go 1.25+, or use a matching release binary once available.
+Download a matching release binary, or build the client from the same revision with Go 1.26+.
 
 ```sh
 go build -o xshr ./cmd/xshr
@@ -60,10 +60,14 @@ Run the documented [publishing skill](../skills/publish/SKILL.md) with a disposa
 
 ## Upgrade and rollback
 
-Record the current Git revision and image ID. Stop publishing temporarily; stop the container for a consistent backup of the named data volume, server configuration and cookie secret. Store the backup privately. Update to the intended version, build and restart without deleting the volume. Run readiness and doctor and verify an existing link plus a new disposable share. To roll back, stop the server and run the previous image with the same config and volume if compatible. Restore a consistent backup only when required; it may re-enable old links or discard recent updates. Never run `docker compose down -v` on production unless intentionally deleting all data.
+Record the current Git revision and image ID. Stop publishing temporarily; stop the container for a consistent backup of the named data volume, server configuration and cookie secret. Store the backup privately. Set XSHR_IMAGE to the intended version, pull and restart without deleting the volume. Run readiness and doctor and verify an existing link plus a new disposable share. To roll back, stop the server and run the previous image with the same config and volume if compatible. Restore a consistent backup only when required; it may re-enable old links or discard recent updates. Never run `docker compose down -v` on production unless intentionally deleting all data.
 
 To stop while preserving data: `docker compose -f deploy/compose.yaml stop`.
 
 ## Bare binary / systemd
 
 Use [xshr.service](../deploy/xshr.service) as a starting point. Create the dedicated xshr user and /var/lib/xshr; set its ownership, configure a readable secret/config under /etc/xshr, listen on loopback and set data_dir to /var/lib/xshr. Install the binary and unit and enable the service. The same HTTPS and verification steps apply.
+
+## Build from source instead
+
+Use `docker compose -f deploy/compose.yaml -f deploy/compose.build.yaml up -d --build` to build the local checkout instead of pulling the release image.

@@ -1,0 +1,5 @@
+services:
+  xshr:
+    build:
+      context: ..
+    image: xshr:local
