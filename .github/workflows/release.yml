@@ -2,6 +2,20 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (vMAJOR.MINOR.PATCH)'
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+concurrency:
+  group: xshr-release
+  cancel-in-progress: false
 permissions:
   contents: write
   packages: write
@@ -9,7 +23,7 @@ jobs:
   release:
     runs-on: ubuntu-24.04
     env:
-      RELEASE_VERSION: ${{ github.ref_name }}
+      RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
     steps:
       - name: Select Git object format
         shell: bash
@@ -18,17 +32,15 @@ jobs:
             echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV"
           fi
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Validate version and tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          [[ "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_VERSION" > /tmp/xshr-tag; then
-            existing=$(cut -f1 /tmp/xshr-tag)
-            peeled=$(git ls-remote origin "refs/tags/$RELEASE_VERSION^{}" | cut -f1)
-            test "${peeled:-$existing}" = "$GITHUB_SHA"
-          else
-            echo "Release tag does not exist" >&2
+          bash .github/scripts/release.sh prepare
+          if gh release view "$RELEASE_VERSION" >/dev/null 2>&1; then
+            echo "Release $RELEASE_VERSION already exists; refusing to overwrite it." >&2
             exit 1
           fi
       - uses: actions/setup-go@v5
@@ -49,6 +61,10 @@ jobs:
             done
           done
           cd dist && sha256sum *.tar.gz > SHA256SUMS
+      - name: Create or verify release tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash .github/scripts/release.sh tag
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -72,8 +88,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view "$RELEASE_VERSION" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_VERSION" dist/*.tar.gz dist/SHA256SUMS --clobber
-          else
-            gh release create "$RELEASE_VERSION" dist/*.tar.gz dist/SHA256SUMS --verify-tag --generate-notes
-          fi
+          gh release create "$RELEASE_VERSION" dist/*.tar.gz dist/SHA256SUMS --verify-tag --generate-notes

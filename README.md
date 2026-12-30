@@ -119,5 +119,17 @@ go test -race ./...
 go vet ./...
 ```
 
+### Publish a release
+
+Maintainership only: update `VERSION` to an unused stable version in a PR.
+After merging to `main`, CI must pass before creating the tag and publishing
+the release artifacts. Ordinary pushes and dependency PRs do not release.
+Alternatively, push a version tag pointing to a commit on `main`, or run
+`gh workflow run release.yml --ref main -f version=v0.1.2` with an unused
+version. All three paths share one release workflow. Existing tags are never
+moved and published releases are not overwritten. When using the manual or tag
+path, the VERSION file is only the CI release trigger; it is not consulted for
+the binary's version. Keep it in sync when preparing the next release PR.
+
 MIT licensed; embedded third-party notices are included under
 [internal/render/assets](internal/render/assets).
