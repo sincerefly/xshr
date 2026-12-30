@@ -35,7 +35,7 @@ jobs:
           else
             test "$GITHUB_REF" = refs/heads/main
           fi
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: go vet ./... && go test -race ./...
