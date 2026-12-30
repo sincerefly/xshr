@@ -1,51 +1,244 @@
 package render
-import(
- "bytes"
- "crypto/sha256"
- "encoding/base64"
- "encoding/json"
- "embed"
- "fmt"
- "html/template"
- "io"
- "math"
- "os"
- "path/filepath"
- "strings"
- "github.com/yuin/goldmark"
- "github.com/yuin/goldmark/extension"
- "golang.org/x/net/html"
- "golang.org/x/net/html/atom"
- "xshr/internal/share"
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"embed"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+	"html/template"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"xshr/internal/share"
 )
+
 //go:embed assets/*
 var assets embed.FS
-type Definition struct{Name string `json:"name"`;Version string `json:"version"`;Description string `json:"description"`;Components []string `json:"components"`}
-func Definitions()[]Definition{out:=[]Definition{};for _,v:=range []string{"default","report","dashboard","minimal","none"}{out=append(out,Definition{v,"1",map[string]string{"default":"Readable documents","report":"Investigation report","dashboard":"Interactive metrics","minimal":"Minimal document","none":"Standalone HTML"}[v],[]string{"alert","badge","metric","metrics","timeline","card","compare","chart","table[data-sortable]","input[data-filter]"}})};return out}
-func Lookup(name string)(Definition,bool){for _,d:=range Definitions(){if d.Name==name{return d,true}};return Definition{},false}
-func Example(name string)string{if name=="none"{return "<!doctype html><html><body><button id=\"b\">0</button><script>let n=0;b.onclick=()=>b.textContent=++n</script></body></html>"};return "<header><h1>Investigation report</h1></header><p class=\"alert\">Example only</p><section class=\"metrics\"><div class=\"metric\">P99 <strong>320 ms</strong></div></section><details><summary>Evidence</summary>Sample data</details><input data-filter placeholder=\"Filter rows\"><table data-sortable><thead><tr><th>Time</th><th>Latency</th></tr></thead><tbody><tr><td>10:00</td><td>180</td></tr><tr><td>10:01</td><td>320</td></tr></tbody></table>"}
-func Name(entry,requested string)string{if requested!=""{return requested};if strings.EqualFold(filepath.Ext(entry),".md"){return "default"};return "none"}
-type chart struct{Type string `json:"type"`;Labels []string `json:"labels"`;Values []float64 `json:"values"`}
-func chartJSON(root,p string)(string,error){if !share.PathOK(p){return "",fmt.Errorf("invalid chart path")};r,e:=os.OpenRoot(root);if e!=nil{return "",e};defer r.Close();f,e:=r.Open(p);if e!=nil{return "",e};defer f.Close();b,e:=io.ReadAll(io.LimitReader(f,1<<20));if e!=nil{return "",e};var c chart;if json.Unmarshal(b,&c)!=nil||len(c.Labels)==0||len(c.Labels)!=len(c.Values)||len(c.Labels)>5000||(c.Type!="line"&&c.Type!="bar"){return "",fmt.Errorf("invalid chart")};for _,v:=range c.Values{if math.IsNaN(v)||math.IsInf(v,0){return "",fmt.Errorf("invalid chart value")}};b,e=json.Marshal(c);return string(b),e}
-var tags=fields("header main section article footer h1 h2 h3 h4 h5 h6 p div span strong b em i small mark del s sub sup ul ol li dl dt dd blockquote pre code details summary table thead tbody tfoot tr th td a img br hr input label button")
-func fields(s string)map[string]bool{m:=map[string]bool{};for _,v:=range strings.Fields(s){m[v]=true};return m}
-func safeURL(s string)bool{if strings.HasPrefix(s,"#"){return true};return share.PathOK(s)&&!strings.ContainsAny(s,"?#%")}
-func clean(n *html.Node,root string,features map[string]bool)error{
- if n.Type==html.ElementNode{if !tags[n.Data]{return fmt.Errorf("unsupported element %s",n.Data)};attrs:=[]html.Attribute{};for _,a:=range n.Attr{if a.Namespace!=""{continue};switch a.Key{case "class","id","title","open","alt","colspan","rowspan","placeholder","data-sortable","data-filter","aria-label":attrs=append(attrs,a);if a.Key=="class"&&strings.Contains(a.Val,"language-mermaid"){features["mermaid"]=true};if a.Key=="class"&&strings.Contains(a.Val,"language-"){features["highlight"]=true}
- case "src","href":if safeURL(a.Val){attrs=append(attrs,a)}
- case "data-source":if n.Data=="div"{v,e:=chartJSON(root,a.Val);if e!=nil{return e};attrs=append(attrs,html.Attribute{Key:"data-chart",Val:v});features["charts"]=true}
- }};n.Attr=attrs}
- for c:=n.FirstChild;c!=nil;c=c.NextSibling{if e:=clean(c,root,features);e!=nil{return e}};return nil
+
+type Definition struct {
+	Name        string   `json:"name"`
+	Version     string   `json:"version"`
+	Description string   `json:"description"`
+	Components  []string `json:"components"`
 }
-var layout=template.Must(template.New("page").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shared document</title><style>{{.CSS}}</style></head><body class="{{.Name}}"><main>{{.Body}}</main>{{range .Scripts}}<script>{{.}}</script>{{end}}</body></html>`))
-func Build(stage,entry,name string)error{
- if _,ok:=Lookup(name);!ok{return fmt.Errorf("unknown template")};if name=="none"{return nil}
- root:=filepath.Join(stage,"files");b,e:=os.ReadFile(filepath.Join(root,entry));if e!=nil{return e};if len(b)>8<<20{return fmt.Errorf("template source too large")}
- if strings.EqualFold(filepath.Ext(entry),".md"){var out bytes.Buffer;if e=goldmark.New(goldmark.WithExtensions(extension.GFM)).Convert(b,&out);e!=nil{return e};b=out.Bytes()}
- nodes,e:=html.ParseFragment(bytes.NewReader(b),&html.Node{Type:html.ElementNode,Data:"div",DataAtom:atom.Div});if e!=nil{return e};features:=map[string]bool{};var body bytes.Buffer;for _,n:=range nodes{if e=clean(n,filepath.Join(root,filepath.Dir(entry)),features);e!=nil{return e};if e=html.Render(&body,n);e!=nil{return e}}
- css,_:=assets.ReadFile("assets/base.css");var scripts []template.JS;for _,f:=range []struct{k,p string}{{"charts","echarts.min.js"},{"highlight","highlight.min.js"},{"mermaid","mermaid.min.js"}}{if features[f.k]{v,e:=assets.ReadFile("assets/"+f.p);if e==nil{scripts=append(scripts,template.JS(v))}}};js,_:=assets.ReadFile("assets/ui.js");scripts=append(scripts,template.JS(js))
- dir:=filepath.Join(stage,"rendered");if e=os.MkdirAll(filepath.Join(dir,filepath.Dir(entry)),0700);e!=nil{return e};f,e:=os.Create(filepath.Join(dir,entry));if e!=nil{return e};defer f.Close();return layout.Execute(f,struct{Name string;CSS template.CSS;Body template.HTML;Scripts []template.JS}{name,template.CSS(css),template.HTML(body.String()),scripts})
+
+func Definitions() []Definition {
+	out := []Definition{}
+	for _, v := range []string{"default", "report", "dashboard", "minimal", "none"} {
+		out = append(out, Definition{v, "1", map[string]string{"default": "Readable documents", "report": "Investigation report", "dashboard": "Interactive metrics", "minimal": "Minimal document", "none": "Standalone HTML"}[v], []string{"alert", "badge", "metric", "metrics", "timeline", "card", "compare", "chart", "table[data-sortable]", "input[data-filter]"}})
+	}
+	return out
 }
-func HashScripts(b []byte)[]string{ // hashes for exactly the inline scripts emitted by the renderer
- doc,e:=html.Parse(bytes.NewReader(b));if e!=nil{return nil};out:=[]string{};var walk func(*html.Node);walk=func(n *html.Node){if n.Type==html.ElementNode&&n.Data=="script"&&n.FirstChild!=nil{h:=sha256.Sum256([]byte(n.FirstChild.Data));out=append(out,"'sha256-"+base64.StdEncoding.EncodeToString(h[:])+"'")};for c:=n.FirstChild;c!=nil;c=c.NextSibling{walk(c)}};walk(doc);return out
+func Lookup(name string) (Definition, bool) {
+	for _, d := range Definitions() {
+		if d.Name == name {
+			return d, true
+		}
+	}
+	return Definition{}, false
+}
+func Example(name string) string {
+	if name == "none" {
+		return "<!doctype html><html><body><button id=\"b\">0</button><script>let n=0;b.onclick=()=>b.textContent=++n</script></body></html>"
+	}
+	return "<header><h1>Investigation report</h1></header><p class=\"alert\">Example only</p><section class=\"metrics\"><div class=\"metric\">P99 <strong>320 ms</strong></div></section><details><summary>Evidence</summary>Sample data</details><input data-filter placeholder=\"Filter rows\"><table data-sortable><thead><tr><th>Time</th><th>Latency</th></tr></thead><tbody><tr><td>10:00</td><td>180</td></tr><tr><td>10:01</td><td>320</td></tr></tbody></table>"
+}
+func Name(entry, requested string) string {
+	if requested != "" {
+		return requested
+	}
+	if strings.EqualFold(filepath.Ext(entry), ".md") {
+		return "default"
+	}
+	return "none"
+}
+
+type chart struct {
+	Type   string    `json:"type"`
+	Labels []string  `json:"labels"`
+	Values []float64 `json:"values"`
+}
+
+func chartJSON(root, p string) (string, error) {
+	if !share.PathOK(p) {
+		return "", fmt.Errorf("invalid chart path")
+	}
+	r, e := os.OpenRoot(root)
+	if e != nil {
+		return "", e
+	}
+	defer r.Close()
+	f, e := r.Open(p)
+	if e != nil {
+		return "", e
+	}
+	defer f.Close()
+	b, e := io.ReadAll(io.LimitReader(f, 1<<20))
+	if e != nil {
+		return "", e
+	}
+	var c chart
+	if json.Unmarshal(b, &c) != nil || len(c.Labels) == 0 || len(c.Labels) != len(c.Values) || len(c.Labels) > 5000 || (c.Type != "line" && c.Type != "bar") {
+		return "", fmt.Errorf("invalid chart")
+	}
+	for _, v := range c.Values {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return "", fmt.Errorf("invalid chart value")
+		}
+	}
+	b, e = json.Marshal(c)
+	return string(b), e
+}
+
+var tags = fields("header main section article footer h1 h2 h3 h4 h5 h6 p div span strong b em i small mark del s sub sup ul ol li dl dt dd blockquote pre code details summary table thead tbody tfoot tr th td a img br hr input label button")
+
+func fields(s string) map[string]bool {
+	m := map[string]bool{}
+	for _, v := range strings.Fields(s) {
+		m[v] = true
+	}
+	return m
+}
+func safeURL(s string) bool {
+	if strings.HasPrefix(s, "#") {
+		return true
+	}
+	return share.PathOK(s) && !strings.ContainsAny(s, "?#%")
+}
+func clean(n *html.Node, root string, features map[string]bool) error {
+	if n.Type == html.ElementNode {
+		if !tags[n.Data] {
+			return fmt.Errorf("unsupported element %s", n.Data)
+		}
+		attrs := []html.Attribute{}
+		for _, a := range n.Attr {
+			if a.Namespace != "" {
+				continue
+			}
+			switch a.Key {
+			case "class", "id", "title", "open", "alt", "colspan", "rowspan", "placeholder", "data-sortable", "data-filter", "aria-label":
+				attrs = append(attrs, a)
+				if a.Key == "class" && strings.Contains(a.Val, "language-mermaid") {
+					features["mermaid"] = true
+				}
+				if a.Key == "class" && strings.Contains(a.Val, "language-") {
+					features["highlight"] = true
+				}
+			case "src", "href":
+				if safeURL(a.Val) {
+					attrs = append(attrs, a)
+				}
+			case "data-source":
+				if n.Data == "div" {
+					v, e := chartJSON(root, a.Val)
+					if e != nil {
+						return e
+					}
+					attrs = append(attrs, html.Attribute{Key: "data-chart", Val: v})
+					features["charts"] = true
+				}
+			}
+		}
+		n.Attr = attrs
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if e := clean(c, root, features); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+var layout = template.Must(template.New("page").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shared document</title><style>{{.CSS}}</style></head><body class="{{.Name}}"><main>{{.Body}}</main>{{range .Scripts}}<script>{{.}}</script>{{end}}</body></html>`))
+
+func Build(stage, entry, name string) error {
+	if _, ok := Lookup(name); !ok {
+		return fmt.Errorf("unknown template")
+	}
+	if name == "none" {
+		return nil
+	}
+	root := filepath.Join(stage, "files")
+	b, e := os.ReadFile(filepath.Join(root, entry))
+	if e != nil {
+		return e
+	}
+	if len(b) > 8<<20 {
+		return fmt.Errorf("template source too large")
+	}
+	if strings.EqualFold(filepath.Ext(entry), ".md") {
+		var out bytes.Buffer
+		if e = goldmark.New(goldmark.WithExtensions(extension.GFM)).Convert(b, &out); e != nil {
+			return e
+		}
+		b = out.Bytes()
+	}
+	nodes, e := html.ParseFragment(bytes.NewReader(b), &html.Node{Type: html.ElementNode, Data: "div", DataAtom: atom.Div})
+	if e != nil {
+		return e
+	}
+	features := map[string]bool{}
+	var body bytes.Buffer
+	for _, n := range nodes {
+		if e = clean(n, filepath.Join(root, filepath.Dir(entry)), features); e != nil {
+			return e
+		}
+		if e = html.Render(&body, n); e != nil {
+			return e
+		}
+	}
+	css, _ := assets.ReadFile("assets/base.css")
+	var scripts []template.JS
+	for _, f := range []struct{ k, p string }{{"charts", "echarts.min.js"}, {"highlight", "highlight.min.js"}, {"mermaid", "mermaid.min.js"}} {
+		if features[f.k] {
+			v, e := assets.ReadFile("assets/" + f.p)
+			if e == nil {
+				scripts = append(scripts, template.JS(v))
+			}
+		}
+	}
+	js, _ := assets.ReadFile("assets/ui.js")
+	scripts = append(scripts, template.JS(js))
+	dir := filepath.Join(stage, "rendered")
+	if e = os.MkdirAll(filepath.Join(dir, filepath.Dir(entry)), 0700); e != nil {
+		return e
+	}
+	f, e := os.Create(filepath.Join(dir, entry))
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	return layout.Execute(f, struct {
+		Name    string
+		CSS     template.CSS
+		Body    template.HTML
+		Scripts []template.JS
+	}{name, template.CSS(css), template.HTML(body.String()), scripts})
+}
+func HashScripts(b []byte) []string { // hashes for exactly the inline scripts emitted by the renderer
+	doc, e := html.Parse(bytes.NewReader(b))
+	if e != nil {
+		return nil
+	}
+	out := []string{}
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "script" && n.FirstChild != nil {
+			h := sha256.Sum256([]byte(n.FirstChild.Data))
+			out = append(out, "'sha256-"+base64.StdEncoding.EncodeToString(h[:])+"'")
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	return out
 }

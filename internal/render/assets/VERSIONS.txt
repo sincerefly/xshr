@@ -1,0 +1,4 @@
+echarts 5.6.0 (package/dist/echarts.min.js)
+@highlightjs/cdn-assets 11.11.1 (package/highlight.min.js)
+mermaid 10.9.5 (package/dist/mermaid.min.js)
+Reproduce via npm pack <package>@<version>, then extract the named files and LICENSE/NOTICE.
