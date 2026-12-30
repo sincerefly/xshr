@@ -32,3 +32,10 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# xshr local files
+/data/
+/xshr
+/.env
+/secrets/
+*.local.yaml
