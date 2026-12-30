@@ -172,7 +172,7 @@ func (h *Server) result(m share.Meta, secret string) map[string]any {
 	return out
 }
 func (h *Server) check(w http.ResponseWriter, r *http.Request) {
-	write(w, 200, map[string]any{"status": "ok", "templates": render.Definitions(), "max_upload_bytes": h.C.MaxUpload})
+	write(w, 200, map[string]any{"status": "ok", "templates": render.Definitions(), "styles": render.Styles(), "max_upload_bytes": h.C.MaxUpload})
 }
 func (h *Server) list(w http.ResponseWriter, r *http.Request) {
 	ms := h.S.List(key(r).Space, false)
@@ -317,12 +317,43 @@ func (h *Server) upload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if man.Template == "" && expected != "" {
+	if man.TemplateFile != nil {
+		man.Template = "custom"
+	}
+	if man.StyleFile != nil {
+		man.Style = "custom"
+	}
+	inheritTemplate := expected != "" && man.Template == ""
+	inheritStyle := expected != "" && man.Style == ""
+	if inheritTemplate {
 		man.Template = old.Template
 	}
+	if inheritStyle {
+		man.Style = old.Style
+	}
+	// Explicit styles imply a managed layout when creating an HTML fragment.
+	if expected == "" && man.Template == "" && man.Style != "" && man.Style != "none" {
+		man.Template = "default"
+	}
 	name := render.Name(man.Entry, man.Template)
-	if _, ok := render.Lookup(name); !ok {
+	style := man.Style
+	if style == "" || (inheritStyle && name == "none") || (inheritStyle && old.Template == "none" && name != "none") {
+		style = render.DefaultStyle(name)
+	}
+	if _, ok := render.Lookup(name); !ok && name != "custom" {
 		fail(w, r, 400, "invalid_template")
+		return
+	}
+	if _, ok := render.LookupStyle(style); !ok && style != "custom" {
+		fail(w, r, 400, "invalid_style")
+		return
+	}
+	if name == "none" && style != "none" {
+		fail(w, r, 400, "standalone_requires_style_none")
+		return
+	}
+	if name == "custom" && man.TemplateFile == nil && !inheritTemplate || style == "custom" && man.StyleFile == nil && !inheritStyle {
+		fail(w, r, 400, "missing_presentation_file")
 		return
 	}
 	stage, cleanup, e := h.S.Stage()
@@ -342,15 +373,54 @@ func (h *Server) upload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	count := len(man.Files)
+	for _, resource := range []struct {
+		name    string
+		file    *share.PresentationFile
+		inherit bool
+	}{
+		{"template.html", man.TemplateFile, name == "custom" && inheritTemplate},
+		{"style.css", man.StyleFile, style == "custom" && inheritStyle},
+	} {
+		if resource.file != nil {
+			p, e = mr.NextPart()
+			if e != nil || p.FormName() != resource.file.Part {
+				fail(w, r, 400, "unexpected_presentation_part")
+				return
+			}
+			if e = store.WriteFile(filepath.Join(stage, "presentation", resource.name), p, resource.file.Size); e != nil {
+				fail(w, r, 400, "invalid_presentation_file")
+				return
+			}
+			count++
+		} else if resource.inherit {
+			n, e := h.S.CopyPresentation(k, expected, resource.name, stage)
+			if e != nil {
+				errOut(w, r, e)
+				return
+			}
+			total += n
+			count++
+		}
+	}
+	if total > h.C.MaxUpload || count > h.C.MaxFiles {
+		fail(w, r, 413, "upload_limit")
+		return
+	}
 	if _, e = mr.NextPart(); e != io.EOF {
 		fail(w, r, 400, "extra_part")
 		return
 	}
-	if e = render.BuildAll(stage, man.Entry, name); e != nil {
+	if e = render.BuildAllPresentation(stage, man.Entry, name, style); e != nil {
 		fail(w, r, 400, "render_failed")
 		return
 	}
-	m := share.Meta{Entry: man.Entry, Template: name, TemplateVersion: "1", Count: len(man.Files), Bytes: total}
+	tv, sv, e := render.Versions(stage, name, style)
+	if e != nil {
+		fail(w, r, 400, "invalid_presentation")
+		return
+	}
+	m := share.Meta{Entry: man.Entry, Template: name, TemplateVersion: tv, Style: style, StyleVersion: sv, Count: count, Bytes: total}
 	m, secret, e := h.S.Commit(k, stage, expected, m, func(now time.Time, prev *share.Meta) (*time.Time, error) {
 		if prev != nil && man.TTL == "" {
 			return prev.Expires, nil

@@ -456,3 +456,38 @@ func WriteFile(p string, r io.Reader, size int64) error {
 	}
 	return f.Sync()
 }
+
+// CopyPresentation snapshots an immutable custom layout or stylesheet from the
+// expected live revision. It never reads from the public file namespace.
+func (s *Store) CopyPresentation(k Key, revision, name, stage string) (int64, error) {
+	if name != "template.html" && name != "style.css" {
+		return 0, fmt.Errorf("invalid presentation resource")
+	}
+	unlock := s.guard(k)
+	defer unlock()
+	m, e := s.Info(k)
+	if e != nil {
+		return 0, e
+	}
+	if m.Revision != revision {
+		return 0, share.ErrConflict
+	}
+	root, e := os.OpenRoot(filepath.Join(s.dir(k), "versions", revision, "presentation"))
+	if e != nil {
+		return 0, e
+	}
+	defer root.Close()
+	f, e := root.Open(name)
+	if e != nil {
+		return 0, e
+	}
+	defer f.Close()
+	i, e := f.Stat()
+	if e != nil {
+		return 0, e
+	}
+	if !i.Mode().IsRegular() || i.Size() <= 0 || i.Size() > share.MaxPresentationBytes {
+		return 0, fmt.Errorf("invalid stored resource")
+	}
+	return i.Size(), WriteFile(filepath.Join(stage, "presentation", name), f, i.Size())
+}

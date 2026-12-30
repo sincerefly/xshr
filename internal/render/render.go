@@ -20,7 +20,7 @@ import (
 	"xshr/internal/share"
 )
 
-//go:embed assets/*
+//go:embed assets/* templates/* styles/*
 var assets embed.FS
 
 type Definition struct {
@@ -33,7 +33,7 @@ type Definition struct {
 func Definitions() []Definition {
 	out := []Definition{}
 	for _, v := range []string{"default", "report", "dashboard", "minimal", "none"} {
-		out = append(out, Definition{v, "1", map[string]string{"default": "Readable documents", "report": "Investigation report", "dashboard": "Interactive metrics", "minimal": "Minimal document", "none": "Standalone HTML"}[v], []string{"alert", "badge", "metric", "metrics", "timeline", "card", "compare", "chart", "table[data-sortable]", "input[data-filter]"}})
+		out = append(out, Definition{v, "2", map[string]string{"default": "Readable documents", "report": "Investigation report", "dashboard": "Interactive metrics", "minimal": "Minimal document", "none": "Standalone HTML"}[v], []string{"alert", "badge", "metric", "metrics", "timeline", "card", "compare", "chart", "table[data-sortable]", "input[data-filter]"}})
 	}
 	return out
 }
@@ -157,13 +157,19 @@ func clean(n *html.Node, root string, features map[string]bool) error {
 	return nil
 }
 
-var layout = template.Must(template.New("page").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shared document</title><style>{{.CSS}}</style></head><body class="{{.Name}}"><main>{{.Body}}</main>{{range .Scripts}}<script>{{.}}</script>{{end}}</body></html>`))
+var layout = template.Must(template.New("page").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shared document</title>{{if .CSS}}<style>{{.CSS}}</style>{{end}}</head><body class="template-{{.Name}} style-{{.Style}}">{{.Body}}{{range .Scripts}}<script>{{.}}</script>{{end}}</body></html>`))
 
 func Build(stage, entry, name string) error {
-	if _, ok := Lookup(name); !ok {
+	return BuildPresentation(stage, entry, name, DefaultStyle(name))
+}
+func BuildPresentation(stage, entry, name, style string) error {
+	if _, ok := Lookup(name); !ok && name != "custom" {
 		return fmt.Errorf("unknown template")
 	}
 	if name == "none" {
+		if style != "none" {
+			return fmt.Errorf("standalone HTML requires style none")
+		}
 		return nil
 	}
 	root := filepath.Join(stage, "files")
@@ -186,7 +192,7 @@ func Build(stage, entry, name string) error {
 		return e
 	}
 	features := map[string]bool{}
-	var body bytes.Buffer
+
 	for _, n := range nodes {
 		if e = clean(n, filepath.Join(root, filepath.Dir(entry)), features); e != nil {
 			return e
@@ -194,11 +200,16 @@ func Build(stage, entry, name string) error {
 		if e = embedImages(n, filepath.Join(root, filepath.Dir(entry))); e != nil {
 			return e
 		}
-		if e = html.Render(&body, n); e != nil {
-			return e
-		}
+
 	}
-	css, _ := assets.ReadFile("assets/base.css")
+	body, e := compose(stage, entry, name, nodes, features)
+	if e != nil {
+		return e
+	}
+	css, e := stylesheet(stage, name, style)
+	if e != nil {
+		return e
+	}
 	var scripts []template.JS
 	for _, f := range []struct{ k, p string }{{"charts", "echarts.min.js"}, {"highlight", "highlight.min.js"}, {"mermaid", "mermaid.min.js"}} {
 		if features[f.k] {
@@ -221,10 +232,11 @@ func Build(stage, entry, name string) error {
 	defer f.Close()
 	return layout.Execute(f, struct {
 		Name    string
+		Style   string
 		CSS     template.CSS
 		Body    template.HTML
 		Scripts []template.JS
-	}{name, template.CSS(css), template.HTML(body.String()), scripts})
+	}{name, style, template.CSS(css), template.HTML(body), scripts})
 }
 func HashScripts(b []byte) []string { // hashes for exactly the inline scripts emitted by the renderer
 	doc, e := html.Parse(bytes.NewReader(b))
@@ -394,7 +406,10 @@ func standalone(stage, entry string) error {
 	return os.WriteFile(p, out.Bytes(), 0600)
 }
 func BuildAll(stage, entry, name string) error {
-	if e := Build(stage, entry, name); e != nil {
+	return BuildAllPresentation(stage, entry, name, DefaultStyle(name))
+}
+func BuildAllPresentation(stage, entry, name, style string) error {
+	if e := BuildPresentation(stage, entry, name, style); e != nil {
 		return e
 	}
 	root := filepath.Join(stage, "files")

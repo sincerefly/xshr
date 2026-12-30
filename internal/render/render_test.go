@@ -46,3 +46,60 @@ func TestStandaloneResources(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestIndependentPresentation(t *testing.T) {
+	d := t.TempDir()
+	os.MkdirAll(filepath.Join(d, "files"), 0700)
+	os.WriteFile(filepath.Join(d, "files", "index.md"), []byte("# Shared content"), 0600)
+	for _, layout := range []string{"default", "report", "dashboard", "minimal"} {
+		for _, style := range []string{"auto", "light", "dark", "nord", "none"} {
+			if e := BuildPresentation(d, "index.md", layout, style); e != nil {
+				t.Fatalf("%s/%s: %v", layout, style, e)
+			}
+			b, e := os.ReadFile(filepath.Join(d, "rendered", "index.md"))
+			if e != nil {
+				t.Fatal(e)
+			}
+			if !strings.Contains(string(b), "template-"+layout+" style-"+style) || !strings.Contains(string(b), "<h1>Shared content</h1>") {
+				t.Fatalf("incorrect %s/%s", layout, style)
+			}
+			if (style == "none") != (!strings.Contains(string(b), "<style>")) {
+				t.Fatal("unexpected CSS")
+			}
+		}
+	}
+}
+func TestCustomPresentation(t *testing.T) {
+	d := t.TempDir()
+	os.MkdirAll(filepath.Join(d, "files"), 0700)
+	os.MkdirAll(filepath.Join(d, "presentation"), 0700)
+	os.WriteFile(filepath.Join(d, "files", "index.md"), []byte("# Body content"), 0600)
+	layout := filepath.Join(d, "presentation", "template.html")
+	css := filepath.Join(d, "presentation", "style.css")
+	os.WriteFile(layout, []byte("<main><header>Custom header</header><article><!-- xshr:content --></article></main>"), 0600)
+	os.WriteFile(css, []byte(":root{--accent:#abcdef}"), 0600)
+	if e := BuildPresentation(d, "index.md", "custom", "custom"); e != nil {
+		t.Fatal(e)
+	}
+	b, _ := os.ReadFile(filepath.Join(d, "rendered", "index.md"))
+	if !strings.Contains(string(b), "Custom header") || !strings.Contains(string(b), "#abcdef") || !strings.Contains(string(b), "Body content") {
+		t.Fatal("missing custom presentation")
+	}
+	tv, sv, e := Versions(d, "custom", "custom")
+	if e != nil || !strings.HasPrefix(tv, "sha256:") || !strings.HasPrefix(sv, "sha256:") || sv == tv {
+		t.Fatal(tv, sv, e)
+	}
+	for _, bad := range []string{"<main>no slot</main>", "<main><!-- xshr:content --><!-- xshr:content --></main>", "<main><script>alert(1)</script><!-- xshr:content --></main>", "<main><pre><!-- xshr:content --></pre></main>"} {
+		os.WriteFile(layout, []byte(bad), 0600)
+		if e := BuildPresentation(d, "index.md", "custom", "custom"); e == nil {
+			t.Fatal("accepted invalid layout")
+		}
+	}
+	os.WriteFile(layout, []byte("<main><!-- xshr:content --></main>"), 0600)
+	for _, bad := range []string{"</STYLE><script>alert(1)</script>", "@import 'https://example.com/a.css';", "body{background:url(https://example.com/a.png)}"} {
+		os.WriteFile(css, []byte(bad), 0600)
+		if e := BuildPresentation(d, "index.md", "custom", "custom"); e == nil {
+			t.Fatal("accepted invalid style")
+		}
+	}
+}

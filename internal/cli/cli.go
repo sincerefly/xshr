@@ -189,7 +189,49 @@ func New() *cobra.Command {
 			return e
 		}})
 	}
+	templates.AddCommand(&cobra.Command{Use: "source NAME", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if _, ok := render.Lookup(a[0]); !ok || a[0] == "none" {
+			return fmt.Errorf("unknown managed template")
+		}
+		v, e := render.TemplateSource(a[0])
+		if e != nil {
+			return e
+		}
+		if o.json {
+			return output(c, o, map[string]string{"html": v})
+		}
+		_, e = fmt.Fprint(c.OutOrStdout(), v)
+		return e
+	}})
 	r.AddCommand(templates)
+	styles := &cobra.Command{Use: "style"}
+	styles.AddCommand(&cobra.Command{Use: "list", Args: cobra.NoArgs, RunE: func(c *cobra.Command, a []string) error { return output(c, o, render.Styles()) }})
+	styles.AddCommand(&cobra.Command{Use: "show NAME", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		d, ok := render.LookupStyle(a[0])
+		if !ok {
+			return fmt.Errorf("unknown style")
+		}
+		v, e := render.StyleSource(a[0])
+		if e != nil {
+			return e
+		}
+		return output(c, o, map[string]any{"definition": d, "css": v})
+	}})
+	styles.AddCommand(&cobra.Command{Use: "example NAME", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if _, ok := render.LookupStyle(a[0]); !ok {
+			return fmt.Errorf("unknown style")
+		}
+		v, e := render.StyleSource(a[0])
+		if e != nil {
+			return e
+		}
+		if o.json {
+			return output(c, o, map[string]string{"css": v})
+		}
+		_, e = fmt.Fprint(c.OutOrStdout(), v)
+		return e
+	}})
+	r.AddCommand(styles)
 	r.AddCommand(&cobra.Command{Use: "serve", Args: cobra.NoArgs, RunE: func(c *cobra.Command, a []string) error {
 		p := o.cfg
 		if p == "" {
@@ -384,7 +426,7 @@ func collect(src, name, entry string, in io.Reader) ([]uploadFile, string, func(
 	return files, entry, cleanup, nil
 }
 func uploadCommand(o *opts, update bool) *cobra.Command {
-	var ttl, tmpl, entry, name, revision string
+	var ttl, tmpl, style, templateFile, styleFile, entry, name, revision string
 	var dry bool
 	use := "publish PATH"
 	argc := 1
@@ -393,15 +435,68 @@ func uploadCommand(o *opts, update bool) *cobra.Command {
 		argc = 2
 	}
 	cmd := &cobra.Command{Use: use, Args: cobra.ExactArgs(argc), RunE: func(c *cobra.Command, a []string) error {
+		if tmpl != "" && templateFile != "" || style != "" && styleFile != "" {
+			return fmt.Errorf("choose built-in name or file for each presentation dimension")
+		}
 		src := a[len(a)-1]
 		files, ent, cleanup, e := collect(src, name, entry, c.InOrStdin())
 		if e != nil {
 			return e
 		}
 		defer cleanup()
-		man := share.Manifest{Entry: ent, TTL: ttl, Template: tmpl}
+		man := share.Manifest{Entry: ent, TTL: ttl, Template: tmpl, Style: style}
+		// Explicit presentation paths are private metadata, even when placed
+		// inside the submitted directory. Exclude them from the public tree.
+		public := files[:0]
+		for _, f := range files {
+			private := false
+			for _, src := range []string{templateFile, styleFile} {
+				if src == "" {
+					continue
+				}
+				a, e := os.Stat(f.local)
+				if e != nil {
+					return e
+				}
+				b, e := os.Lstat(src)
+				if e != nil {
+					return e
+				}
+				if os.SameFile(a, b) {
+					private = true
+					break
+				}
+			}
+			if private {
+				if f.Path == ent {
+					return fmt.Errorf("presentation file cannot be the content entry")
+				}
+				continue
+			}
+			public = append(public, f)
+		}
+		files = public
 		for _, f := range files {
 			man.Files = append(man.Files, f.File)
+		}
+		for _, resource := range []struct {
+			src, part string
+			target    **share.PresentationFile
+		}{
+			{templateFile, "presentation-template", &man.TemplateFile}, {styleFile, "presentation-style", &man.StyleFile},
+		} {
+			if resource.src == "" {
+				continue
+			}
+			i, e := os.Lstat(resource.src)
+			if e != nil {
+				return e
+			}
+			if !i.Mode().IsRegular() || i.Size() <= 0 || i.Size() > share.MaxPresentationBytes {
+				return fmt.Errorf("invalid presentation file")
+			}
+			*resource.target = &share.PresentationFile{Part: resource.part, Size: i.Size()}
+			files = append(files, uploadFile{share.File{Part: resource.part, Size: i.Size()}, resource.src})
 		}
 		if _, e = man.Validate(1<<40, 100000); e != nil {
 			return e
@@ -475,7 +570,10 @@ func uploadCommand(o *opts, update bool) *cobra.Command {
 	}}
 	f := cmd.Flags()
 	f.StringVar(&ttl, "ttl", "", "share lifetime")
-	f.StringVar(&tmpl, "template", "", "template")
+	f.StringVar(&tmpl, "template", "", "layout template")
+	f.StringVar(&style, "style", "", "visual style")
+	f.StringVar(&templateFile, "template-file", "", "custom HTML fragment layout containing a content slot")
+	f.StringVar(&styleFile, "style-file", "", "custom self-contained CSS")
 	f.StringVar(&entry, "entry", "", "entry file")
 	f.StringVar(&name, "name", "", "stdin/file name")
 	f.StringVar(&revision, "revision", "", "expected revision")

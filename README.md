@@ -34,3 +34,24 @@ Templates include default, report, dashboard, minimal and none. Template content
 Back up data and config together before upgrading. Stop the server before manual data edits. Never restore an old snapshot without considering resurrected links.
 
 For opaque-origin browser compatibility, local image, classic script and stylesheet files directly referenced by HTML are inlined when published. Relative files must stay inside the entry's own directory. CSS nested URLs, module scripts and remote URLs are not supported by the initial bundler. Originals remain available as downloads. A global per-minute failure limiter protects the small service, so sustained invalid requests may temporarily rate-limit legitimate traffic.
+
+### Independent templates and styles
+
+```sh
+xshr template list
+xshr style list
+xshr template source report > layout.html
+xshr style example nord > custom.css
+xshr publish notes.md --template report --style nord
+xshr publish notes.md --template report --style-file custom.css
+xshr publish notes.md --template-file layout.html --style light
+xshr publish notes.md --template-file layout.html --style-file custom.css
+```
+
+A custom layout is a managed HTML fragment containing exactly one
+`<!-- xshr:content -->` slot inside main, article, section or div. Custom CSS
+overrides the shared component rules and must be self-contained. Each source
+file is at most 1 MiB and the files are stored privately with the rendered
+revision. Omitted template and style options on update retain the prior choices,
+including custom sources. For standalone scripted apps keep using
+`--template none` (style none). See docs/presentation-v1.1.md.

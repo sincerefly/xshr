@@ -130,3 +130,96 @@ func TestLifecycle(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+func TestCustomPresentationLifecycle(t *testing.T) {
+	s, e := store.Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	cfg := config.Server{PublicURL: "http://localhost", MaxUpload: 1000000, MaxFiles: 10, MaxConcurrent: 2, Secret: []byte(strings.Repeat("x", 32)), Spaces: map[string]config.Space{"example": {Tokens: []config.Token{{ID: "one", Hash: share.Hash("publisher")}}, DefaultTTL: "7d", MaxTTL: "30d"}}}
+	h := New(cfg, s)
+	api := "/api/v1/spaces/example/shares"
+	upload := func(method, p, rev, body, template, style, layout, css string) *httptest.ResponseRecorder {
+		m := share.Manifest{Entry: "index.md", Template: template, Style: style, Files: []share.File{{Part: "body", Path: "index.md", Size: int64(len(body))}}}
+		if layout != "" {
+			m.TemplateFile = &share.PresentationFile{Part: "layout", Size: int64(len(layout))}
+		}
+		if css != "" {
+			m.StyleFile = &share.PresentationFile{Part: "style", Size: int64(len(css))}
+		}
+		var b bytes.Buffer
+		mw := multipart.NewWriter(&b)
+		f, _ := mw.CreateFormField("manifest")
+		json.NewEncoder(f).Encode(m)
+		for _, part := range []struct{ name, value string }{{"body", body}, {"layout", layout}, {"style", css}} {
+			if part.value == "" {
+				continue
+			}
+			f, _ = mw.CreateFormFile(part.name, "file")
+			io.WriteString(f, part.value)
+		}
+		mw.Close()
+		r := httptest.NewRequest(method, p, &b)
+		r.Header.Set("Content-Type", mw.FormDataContentType())
+		r.Header.Set("Authorization", "Bearer publisher")
+		r.Header.Set("If-Match", rev)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	w := upload("POST", api, "", "# First", "", "", "<main><header>External skeleton</header><article><!-- xshr:content --></article></main>", ":root{--accent:#aabbcc}")
+	if w.Code != 201 {
+		t.Fatalf("create %d %s", w.Code, w.Body)
+	}
+	var m share.Meta
+	var result map[string]any
+	json.Unmarshal(w.Body.Bytes(), &m)
+	json.Unmarshal(w.Body.Bytes(), &result)
+	if m.Template != "custom" || m.Style != "custom" || m.TemplateVersion == "" || m.StyleVersion == "" {
+		t.Fatal("presentation metadata")
+	}
+	u, _ := url.Parse(result["url"].(string))
+	base := "/example/" + m.ID + "/"
+	get := func(p string, c *http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", p, nil)
+		if c != nil {
+			r.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	w = get(u.RequestURI(), nil)
+	if w.Code != 303 {
+		t.Fatal("auth")
+	}
+	cookie := w.Result().Cookies()[0]
+	w = get(base, cookie)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "External skeleton") || !strings.Contains(w.Body.String(), "#aabbcc") {
+		t.Fatal("first render")
+	}
+	if get(base+"presentation/template.html", cookie).Code != 404 {
+		t.Fatal("private layout exposed")
+	}
+	w = upload("PUT", api+"/"+m.ID, m.Revision, "# Updated", "", "", "", "")
+	if w.Code != 200 {
+		t.Fatalf("update %d %s", w.Code, w.Body)
+	}
+	var next share.Meta
+	json.Unmarshal(w.Body.Bytes(), &next)
+	if next.TemplateVersion != m.TemplateVersion || next.StyleVersion != m.StyleVersion {
+		t.Fatal("not inherited")
+	}
+	w = get(base, cookie)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Updated") || !strings.Contains(w.Body.String(), "#aabbcc") {
+		t.Fatal("updated render")
+	}
+	w = upload("PUT", api+"/"+m.ID, next.Revision, "# Builtin", "dashboard", "nord", "", "")
+	if w.Code != 200 {
+		t.Fatalf("switch %d %s", w.Code, w.Body)
+	}
+	if w = get(base, cookie); w.Code != 200 || !strings.Contains(w.Body.String(), "layout-dashboard") || !strings.Contains(w.Body.String(), "#88c0d0") {
+		t.Fatal("switched render")
+	}
+}

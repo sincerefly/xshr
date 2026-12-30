@@ -33,6 +33,8 @@ type Meta struct {
 	Entry           string     `json:"entry"`
 	Template        string     `json:"template"`
 	TemplateVersion string     `json:"template_version"`
+	Style           string     `json:"style,omitempty"`
+	StyleVersion    string     `json:"style_version,omitempty"`
 	KeyHash         string     `json:"key_sha256,omitempty"`
 	Generation      uint64     `json:"key_generation"`
 	Created         time.Time  `json:"created_at"`
@@ -121,11 +123,23 @@ type File struct {
 	Path string `json:"path"`
 	Size int64  `json:"size"`
 }
+
+// PresentationFile is an additional multipart resource, separate from the public file tree.
+type PresentationFile struct {
+	Part string `json:"part"`
+	Size int64  `json:"size"`
+}
+
+const MaxPresentationBytes int64 = 1 << 20
+
 type Manifest struct {
-	Entry    string `json:"entry"`
-	TTL      string `json:"ttl,omitempty"`
-	Template string `json:"template,omitempty"`
-	Files    []File `json:"files"`
+	Entry        string            `json:"entry"`
+	TTL          string            `json:"ttl,omitempty"`
+	Template     string            `json:"template,omitempty"`
+	Style        string            `json:"style,omitempty"`
+	TemplateFile *PresentationFile `json:"template_file,omitempty"`
+	StyleFile    *PresentationFile `json:"style_file,omitempty"`
+	Files        []File            `json:"files"`
 }
 
 func (m Manifest) Validate(max int64, count int) (int64, error) {
@@ -149,6 +163,22 @@ func (m Manifest) Validate(max int64, count int) (int64, error) {
 				return 0, fmt.Errorf("file-directory conflict")
 			}
 		}
+	}
+	for _, resource := range []*PresentationFile{m.TemplateFile, m.StyleFile} {
+		if resource == nil {
+			continue
+		}
+		if resource.Part == "" || resource.Part == "manifest" || parts[resource.Part] || resource.Size <= 0 || resource.Size > MaxPresentationBytes || resource.Size > max-total {
+			return 0, fmt.Errorf("invalid presentation resource")
+		}
+		parts[resource.Part] = true
+		total += resource.Size
+	}
+	if len(parts) > count {
+		return 0, fmt.Errorf("too many files")
+	}
+	if m.TemplateFile != nil && m.Template != "" && m.Template != "custom" || m.StyleFile != nil && m.Style != "" && m.Style != "custom" {
+		return 0, fmt.Errorf("conflicting presentation options")
 	}
 	if !paths[m.Entry] {
 		return 0, fmt.Errorf("missing entry")
