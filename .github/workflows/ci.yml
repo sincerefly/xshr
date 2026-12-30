@@ -14,7 +14,7 @@ jobs:
           if [[ ${#GITHUB_SHA} -eq 64 ]]; then
             echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV"
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Detect explicit version change
@@ -22,7 +22,7 @@ jobs:
         env:
           PREVIOUS_SHA: ${{ github.event.before }}
         run: bash .github/scripts/release.sh detect
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: test -z "$(gofmt -l cmd internal)"
@@ -46,7 +46,7 @@ jobs:
         env:
           PLAYWRIGHT_MODULE: /tmp/xshr-browser/node_modules/playwright
         run: python3 tests/smoke.py --compose --browser --expiry --binary ./xshr --screenshot /tmp/xshr-report-example.png
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: report-example
           path: /tmp/xshr-report-example.png
