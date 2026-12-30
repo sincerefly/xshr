@@ -2,11 +2,6 @@ name: Release
 on:
   push:
     tags: ['v*']
-  workflow_call:
-    inputs:
-      version:
-        required: true
-        type: string
 permissions:
   contents: write
   packages: write
@@ -14,7 +9,7 @@ jobs:
   release:
     runs-on: ubuntu-24.04
     env:
-      RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
+      RELEASE_VERSION: ${{ github.ref_name }}
     steps:
       - name: Select Git object format
         shell: bash
@@ -33,7 +28,8 @@ jobs:
             peeled=$(git ls-remote origin "refs/tags/$RELEASE_VERSION^{}" | cut -f1)
             test "${peeled:-$existing}" = "$GITHUB_SHA"
           else
-            test "$GITHUB_REF" = refs/heads/main
+            echo "Release tag does not exist" >&2
+            exit 1
           fi
       - uses: actions/setup-go@v5
         with:
@@ -76,9 +72,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if ! git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_VERSION" >/dev/null; then
-            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$RELEASE_VERSION" -f "sha=$GITHUB_SHA" >/dev/null
-          fi
           if gh release view "$RELEASE_VERSION" >/dev/null 2>&1; then
             gh release upload "$RELEASE_VERSION" dist/*.tar.gz dist/SHA256SUMS --clobber
           else

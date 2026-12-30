@@ -27,8 +27,8 @@ longer work after an upgrade). Standalone HTML explicitly permits local classic
 script execution inside an opaque-origin CSP sandbox; it cannot access
 persistent browser storage or other shares through its scripts. Remote
 resources, network requests and arbitrary inline scripts in managed mode are
-not supported. External HTTPS/mailto links are allowed in managed content;
-they are ordinary navigation, not remote embedded resources.
+not supported. External HTTP, HTTPS and mailto links are allowed in managed content;
+they are ordinary navigation, not remote embedded resources. Unsupported navigation targets are removed while retaining link text. Local links may include fragments; parent traversal and external images remain disallowed.
 
 ## Authorization and operations
 

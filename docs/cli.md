@@ -19,3 +19,5 @@ Use `--json` for compact JSON on stdout. Successful commands keep their existing
 A dry-run prints the local manifest without uploading or verifying remote quotas. Review the file list and avoid publishing secrets. See [skill](../skills/publish/SKILL.md).
 
 Rendering errors use `render_failed` with a safe `detail` code, such as `missing_resource`, `unsupported_image_reference`, or `unsupported_element`. Correct the content before retrying. Remote image URLs must be replaced with local assets.
+
+Render errors may include an `element` and a bounded local `reference`. Remote URLs, queries and fragments are never echoed in these fields. Unsupported navigation links are stripped without failing publication; missing or unsupported image resources still fail.

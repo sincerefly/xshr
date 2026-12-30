@@ -16,8 +16,8 @@ From a fresh clone:
 git clone https://github.com/sincerefly/xshr.git
 cd xshr
 docker compose -f deploy/compose.yaml pull
-docker run --rm ghcr.io/sincerefly/xshr:v0.1.0 token generate --json
-docker run --rm ghcr.io/sincerefly/xshr:v0.1.0 token generate --json
+docker run --rm ghcr.io/sincerefly/xshr:v0.1.1 token generate --json
+docker run --rm ghcr.io/sincerefly/xshr:v0.1.1 token generate --json
 ```
 
 Run token generation in a private terminal or capture its output directly into a protected secret store. Assign the two outputs to publisher and administrator respectively. Put only their hash values in the server config. Keep the original publishing token client-side, and the administrator token separately.

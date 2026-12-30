@@ -4,6 +4,8 @@ Lightweight, self-hosted artifact sharing for humans and AI agents. Publish Mark
 
 ![Example of an interactive xshr report](docs/report-example.png)
 
+[Try this synthetic incident report](examples/incident-report/) with the built-in report template.
+
 - One Go binary and local files; no database or Redis.
 - Document-level secret links, configurable TTL, rotation and deletion.
 - Built-in report layouts, independent themes, syntax highlighting, charts and diagrams.
@@ -15,10 +17,10 @@ Lightweight, self-hosted artifact sharing for humans and AI agents. Publish Mark
 Download a binary and verify its SHA256 checksum from [Releases](https://github.com/sincerefly/xshr/releases), or install using Go 1.26+:
 
 ```sh
-go install github.com/sincerefly/xshr/cmd/xshr@v0.1.0
+go install github.com/sincerefly/xshr/cmd/xshr@v0.1.1
 ```
 
-For a server container: `docker pull ghcr.io/sincerefly/xshr:v0.1.0`.
+For a server container: `docker pull ghcr.io/sincerefly/xshr:v0.1.1`.
 To try the unreleased development branch, use `go install github.com/sincerefly/xshr/cmd/xshr@main`.
 
 ## Five-minute local trial
@@ -102,8 +104,8 @@ Managed pages are sanitized and only trusted embedded scripts are authorized.
 Standalone HTML is sandboxed; external images, CDN scripts, remote APIs, ES
 modules and persistent browser storage are not supported. Local referenced
 assets are inlined, and originals can be downloaded using `?raw=1` or a read
-key as a Bearer credential. A global failure limiter may temporarily affect
-legitimate traffic during sustained invalid requests.
+key as a Bearer credential. The failure limiter is scoped by source IP (honoring explicitly
+trusted proxies); sustained invalid requests may temporarily rate-limit that source.
 
 GC runs at startup and every 30 minutes by default. Back up data and config
 together and stop the server before manual edits. See [architecture](docs/architecture.md)

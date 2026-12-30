@@ -4,17 +4,30 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sincerefly/xshr/internal/render"
 	"io"
 )
 
 type CommandError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Detail  string `json:"detail,omitempty"`
-	Status  int    `json:"status,omitempty"`
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Detail    string `json:"detail,omitempty"`
+	Status    int    `json:"status,omitempty"`
+	Element   string `json:"element,omitempty"`
+	Reference string `json:"reference,omitempty"`
 }
 
-func (e *CommandError) Error() string { return e.Code + ": " + e.Message }
+func (e *CommandError) Error() string {
+	msg := e.Code + ": " + e.Message
+	if e.Element != "" {
+		msg += " (" + e.Element
+		if e.Reference != "" {
+			msg += ": " + e.Reference
+		}
+		msg += ")"
+	}
+	return msg
+}
 
 var advice = map[string]string{
 	"unauthorized":                   "Configure the publishing token.",
@@ -48,8 +61,8 @@ var advice = map[string]string{
 
 var renderAdvice = map[string]string{
 	"unsupported_element":            "Use supported semantic HTML elements or template none for a standalone page.",
-	"unsupported_link":               "Use a local path, fragment, HTTPS or mailto link.",
-	"unsupported_image_reference":    "Download the image locally and reference the local file.",
+	"unsupported_link":               "Use a local path, fragment, HTTP, HTTPS or mailto link.",
+	"unsupported_image_reference":    "Use an image path within the entry directory; remote images and unsafe paths are not supported.",
 	"unsupported_image_type":         "Use PNG, JPEG, GIF or WebP.",
 	"unsupported_resource_reference": "Use local resources; remote scripts and stylesheets are not supported.",
 	"missing_resource":               "A referenced local resource is missing; review the upload file list.",
@@ -60,20 +73,24 @@ var renderAdvice = map[string]string{
 func serverError(status int, b []byte) error {
 	var response struct {
 		Error struct {
-			Code   string `json:"code"`
-			Detail string `json:"detail"`
+			Code      string `json:"code"`
+			Detail    string `json:"detail"`
+			Element   string `json:"element"`
+			Reference string `json:"reference"`
 		} `json:"error"`
 	}
 	_ = json.Unmarshal(b, &response)
 	if msg, ok := advice[response.Error.Code]; ok {
 		detail := ""
+		element, ref := "", ""
 		if response.Error.Code == "render_failed" {
 			if advice, ok := renderAdvice[response.Error.Detail]; ok {
 				detail = response.Error.Detail
 				msg = advice
+				element, ref = render.DiagnosticLocation(response.Error.Element, response.Error.Reference)
 			}
 		}
-		return &CommandError{Code: response.Error.Code, Message: msg, Detail: detail, Status: status}
+		return &CommandError{Code: response.Error.Code, Message: msg, Detail: detail, Status: status, Element: element, Reference: ref}
 	}
 	return &CommandError{Code: "server_error", Message: "Check server health, configuration and version.", Status: status}
 }

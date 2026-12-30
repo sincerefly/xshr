@@ -40,7 +40,20 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     const [popup] = await Promise.all([context.waitForEvent('page'), notes.getByRole('link', {name:'External'}).click()]);
     await popup.waitForLoadState();
     if (popup.url() !== 'https://example.com/' || await popup.evaluate(() => window.opener !== null)) throw Error('external link');
-    if (process.env.XSHR_SCREENSHOT) await report.screenshot({path:process.env.XSHR_SCREENSHOT, fullPage:true});
+    if (await notes.getByRole('link', {name:'relative'}).getAttribute('href') !== 'b.md#sec' ||
+        await notes.locator('a').filter({hasText:'unsafe'}).getAttribute('href') !== null ||
+        await notes.getByRole('link',{name:'www.example.com'}).getAttribute('href') !== 'http://www.example.com') throw Error('link normalization');
+    await context.route('http://example.com/**', route => route.fulfill({status:200, body:'http fixture'}));
+    const [httpPopup] = await Promise.all([context.waitForEvent('page'), notes.getByRole('link', {name:'HTTP', exact:true}).click()]);
+    await httpPopup.waitForLoadState();
+    if (httpPopup.url() !== 'http://example.com/' || await httpPopup.evaluate(() => window.opener !== null)) throw Error('HTTP link');
+    if (process.env.XSHR_SCREENSHOT) {
+      const demo = await context.newPage();
+      await demo.setViewportSize({width:1280,height:1000});
+      if ((await demo.goto(process.env.XSHR_EXAMPLE_URL)).status() !== 200) throw Error('example report');
+      await demo.locator('.chart canvas').waitFor({timeout:5000});
+      await demo.screenshot({path:process.env.XSHR_SCREENSHOT, fullPage:true});
+    }
     console.log('browser smoke passed');
   } finally { await browser.close(); }
 })().catch(e => { console.error("browser smoke failed:", e.message.replace(/https?:\/\/[^\s"']+/g,"[url]")); process.exit(1); });
