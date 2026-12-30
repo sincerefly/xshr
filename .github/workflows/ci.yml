@@ -5,6 +5,8 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
+    outputs:
+      release_version: ${{ steps.release-version.outputs.version }}
     steps:
       - name: Select Git object format
         shell: bash
@@ -13,10 +15,18 @@ jobs:
             echo "GIT_DEFAULT_HASH=sha256" >> "$GITHUB_ENV"
           fi
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Detect explicit version change
+        id: release-version
+        env:
+          PREVIOUS_SHA: ${{ github.event.before }}
+        run: bash .github/scripts/release.sh detect
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - run: test -z "$(gofmt -l cmd internal)"
+      - run: bash tests/release.sh
       - run: go vet ./...
       - run: go test -race ./...
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
@@ -40,3 +50,14 @@ jobs:
         with:
           name: report-example
           path: /tmp/xshr-report-example.png
+
+  # Only an explicit version change on main can release via CI.
+  release:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.test.outputs.release_version != ''
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/release.yml
+    with:
+      version: ${{ needs.test.outputs.release_version }}
