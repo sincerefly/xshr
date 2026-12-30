@@ -2,6 +2,22 @@
 
 Lightweight, self-hosted artifact sharing for humans and agents. One Go binary, local files, expiring links and embedded report templates.
 
+## Ask your AI agent
+
+Copy this prompt into your coding agent:
+
+> Read https://github.com/sincerefly/xshr and help me share my first report.
+> If a server is already configured, run `xshr doctor --json` and follow
+> `skills/publish/SKILL.md`. If the check fails, explain why before changing anything.
+> If I need a new server, confirm the host and domain with me, then use the
+> README and `deploy/` examples to set it up. Verify the new server with a
+> disposable report. Check that the full link works and a fresh browser
+> without the key cannot read it, then delete the test share.
+> Keep credentials out of chat and Git. Show me the dry-run file list,
+> publish only approved files, and return the full link and expiry privately.
+
+See the [publishing skill](skills/publish/SKILL.md) and [server configuration](deploy/server.example.yaml).
+
 ## Build
 
 Go 1.25+, Linux server. CLI also intended for macOS (verify target platform before release).
