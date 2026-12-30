@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 )
 
 //go:embed assets/* templates/* styles/*
@@ -109,19 +110,47 @@ func fields(s string) map[string]bool {
 	}
 	return m
 }
-func safeURL(s string) bool {
-	if strings.HasPrefix(s, "#") {
-		return true
+
+// localResource accepts only a path within the entry directory. Strip explicit
+// current-directory prefixes, never collapse parent segments or decode escapes.
+func localResource(s string) (string, bool) {
+	if strings.TrimSpace(s) != s || strings.ContainsAny(s, "?#%") {
+		return "", false
 	}
-	return share.PathOK(s) && !strings.ContainsAny(s, "?#%")
+	for strings.HasPrefix(s, "./") {
+		s = strings.TrimPrefix(s, "./")
+	}
+	if strings.TrimSpace(s) != s || !share.PathOK(s) {
+		return "", false
+	}
+	return s, true
 }
+
+func localLink(s string) (string, bool) {
+	if strings.TrimSpace(s) != s || strings.ContainsFunc(s, unicode.IsControl) || strings.Contains(s, "\\") {
+		return "", false
+	}
+	path, fragment, hasFragment := strings.Cut(s, "#")
+	if path == "" && hasFragment {
+		return s, true
+	}
+	path, ok := localResource(path)
+	if !ok {
+		return "", false
+	}
+	if hasFragment {
+		path += "#" + fragment
+	}
+	return path, true
+}
+
 func externalLink(s string) bool {
 	u, e := url.Parse(s)
-	if e != nil || strings.ContainsAny(s, "\r\n\t\\") {
+	if e != nil || strings.TrimSpace(s) != s || strings.ContainsFunc(s, unicode.IsControl) || strings.Contains(s, "\\") {
 		return false
 	}
 	switch strings.ToLower(u.Scheme) {
-	case "https":
+	case "http", "https":
 		return u.Hostname() != "" && u.User == nil
 	case "mailto":
 		return u.Opaque != "" && u.Host == ""
@@ -131,7 +160,11 @@ func externalLink(s string) bool {
 func clean(n *html.Node, root string, features map[string]bool) error {
 	if n.Type == html.ElementNode {
 		if n.Namespace != "" || !tags[n.Data] {
-			return inputError("unsupported_element")
+			element, _ := DiagnosticLocation(n.Data, "")
+			if element == "" {
+				element = "element"
+			}
+			return locatedError(inputError("unsupported_element"), element, "")
 		}
 		attrs := []html.Attribute{}
 		for _, a := range n.Attr {
@@ -151,17 +184,19 @@ func clean(n *html.Node, root string, features map[string]bool) error {
 				if n.Data == "a" {
 					if externalLink(a.Val) {
 						attrs = append(attrs, a, html.Attribute{Key: "target", Val: "_blank"}, html.Attribute{Key: "rel", Val: "noopener noreferrer"})
-					} else if safeURL(a.Val) {
+					} else if normalized, ok := localLink(a.Val); ok {
+						a.Val = normalized
 						attrs = append(attrs, a)
-					} else {
-						return inputError("unsupported_link")
 					}
+					// An unsafe navigation target is discarded without losing text.
 				}
 			case "src":
 				if n.Data == "img" {
-					if !safeURL(a.Val) {
-						return inputError("unsupported_image_reference")
+					normalized, ok := localResource(a.Val)
+					if !ok {
+						return locatedError(inputError("unsupported_image_reference"), "img", a.Val)
 					}
+					a.Val = normalized
 					attrs = append(attrs, a)
 				}
 			case "type":
@@ -364,7 +399,8 @@ func documentTitle(nodes []*html.Node) string {
 // inlineResource reads a bounded local resource. The document remains isolated
 // even when the browser refuses cookies on opaque-origin subrequests.
 func inlineResource(root, ref string) ([]byte, error) {
-	if !safeURL(ref) || strings.HasPrefix(ref, "#") {
+	ref, ok := localResource(ref)
+	if !ok {
 		return nil, inputError("unsupported_resource_reference")
 	}
 	r, e := os.OpenRoot(root)
@@ -429,9 +465,11 @@ func embedImages(n *html.Node, root string) error {
 		if v := getAttr(n, "src"); v != "" {
 			d, e := dataImage(root, v)
 			if e != nil {
-				return e
+				return locatedError(e, "img", v)
 			}
 			putAttr(n, "src", d)
+		} else {
+			return locatedError(inputError("unsupported_image_reference"), "img", "")
 		}
 		removeAttr(n, "srcset")
 	}
@@ -463,7 +501,7 @@ func standalone(stage, entry string) error {
 				if src := getAttr(n, "src"); src != "" {
 					b, e := inlineResource(root, src)
 					if e != nil {
-						return e
+						return locatedError(e, "script", src)
 					}
 					if strings.Contains(strings.ToLower(string(b)), "</script") {
 						return fmt.Errorf("script contains closing HTML tag")
@@ -479,7 +517,7 @@ func standalone(stage, entry string) error {
 				if strings.EqualFold(getAttr(n, "rel"), "stylesheet") {
 					b, e := inlineResource(root, getAttr(n, "href"))
 					if e != nil {
-						return e
+						return locatedError(e, "link", getAttr(n, "href"))
 					}
 					if strings.Contains(strings.ToLower(string(b)), "</style") {
 						return fmt.Errorf("stylesheet contains closing HTML tag")

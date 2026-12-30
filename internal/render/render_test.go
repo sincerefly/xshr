@@ -163,3 +163,117 @@ func TestMarkdownRendering(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestLinkRegression(t *testing.T) {
+	d := t.TempDir()
+	root := filepath.Join(d, "files")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Minimal PNG; renderer inlines bytes without decoding.
+	if err := os.WriteFile(filepath.Join(root, "p.png"), []byte("png fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ name, source, want string }{
+		{"bare domain", "visit www.example.com", "http://www.example.com"},
+		{"http", "[x](http://example.com)", "http://example.com"},
+		{"https", "[x](https://example.com)", "https://example.com"},
+		{"mail", "[x](mailto:hi@example.com)", "mailto:hi@example.com"},
+		{"relative", "[x](./b.md)", "b.md"},
+		{"fragment", "[x](b.md#sec)", "b.md#sec"},
+		{"relative fragment", "[x](./b.md#sec)", "b.md#sec"},
+		{"same page", "[x](#sec)", "#sec"},
+		{"parent", "[x](../b.md)", ""},
+		{"nested parent", "[x](dir/../b.md)", ""},
+		{"telephone", "[x](tel:123)", ""},
+		{"javascript", "[x](javascript:alert%281%29)", ""},
+		{"encoded traversal", "[x](%2e%2e/b.md)", ""},
+		{"network path", "[x](//example.com/b.md)", ""},
+		{"query", "[x](b.md?key=secret)", ""},
+		{"root relative", "[x](/b.md)", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(root, "index.md"), []byte("# Link test\n\n"+tc.source+"\n\n![local](./p.png)"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := Build(d, "index.md", "default"); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(filepath.Join(d, "rendered/index.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc, err := html.Parse(bytes.NewReader(b))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var anchor, img *html.Node
+			var walk func(*html.Node)
+			walk = func(n *html.Node) {
+				if n.Type == html.ElementNode && n.Data == "a" {
+					anchor = n
+				}
+				if n.Type == html.ElementNode && n.Data == "img" {
+					img = n
+				}
+				for c := n.FirstChild; c != nil; c = c.NextSibling {
+					walk(c)
+				}
+			}
+			walk(doc)
+			if anchor == nil || anchor.FirstChild == nil || getAttr(anchor, "href") != tc.want {
+				t.Fatalf("unexpected anchor: %v; want %q", anchor, tc.want)
+			}
+			if tc.want == "" {
+				for _, a := range anchor.Attr {
+					if a.Key == "href" {
+						t.Fatal("unsafe href was not removed")
+					}
+				}
+			}
+			if img == nil || !strings.HasPrefix(getAttr(img, "src"), "data:image/png;base64,") {
+				t.Fatal("relative image missing")
+			}
+			if externalLink(tc.want) && (getAttr(anchor, "target") != "_blank" || getAttr(anchor, "rel") != "noopener noreferrer") {
+				t.Fatal("external link isolation")
+			}
+		})
+	}
+	// Managed HTML follows exactly the same link policy, including schemes
+	// that Goldmark itself would otherwise strip.
+	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte(`<a href="javascript:alert(1)">safe text</a><a href="./ /escape">unsafe</a><a href="./b.md#sec">valid</a>`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Build(d, "index.html", "report"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(d, "rendered/index.html"))
+	if err != nil || !strings.Contains(string(b), "<a>safe text</a>") || !strings.Contains(string(b), "<a>unsafe</a>") || !strings.Contains(string(b), `href="b.md#sec"`) {
+		t.Fatal("unsafe HTML href handling")
+	}
+}
+
+func TestImageErrorLocation(t *testing.T) {
+	d := t.TempDir()
+	root := filepath.Join(d, "files")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ src, code, ref string }{
+		{"./missing.png", "missing_resource", "missing.png"},
+		{"https://user:secret@example.com/a.png?key=secret", "unsupported_image_reference", ""},
+		{"../outside.png", "unsupported_image_reference", ""},
+		{"p.png?key=secret", "unsupported_image_reference", "p.png"},
+		{"", "unsupported_image_reference", ""},
+	} {
+		if err := os.WriteFile(filepath.Join(root, "index.html"), []byte(`<img src="`+tc.src+`">`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		err := Build(d, "index.html", "report")
+		element, ref := ErrorLocation(err)
+		if ErrorCode(err) != tc.code || element != "img" || ref != tc.ref {
+			t.Fatalf("unexpected image diagnosis: %s %s %s", ErrorCode(err), element, ref)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"github.com/sincerefly/xshr/internal/config"
 	"github.com/sincerefly/xshr/internal/share"
@@ -58,6 +59,10 @@ func TestLifecycle(t *testing.T) {
 		return call(method, p, "publisher", &b, mw.FormDataContentType(), rev, nil)
 	}
 	api := "/api/v1/spaces/example/shares"
+	bad := upload("POST", api, "", `<img src="missing.png?key=private-value">`)
+	if bad.Code != 400 || !strings.Contains(bad.Body.String(), `"element":"img"`) || !strings.Contains(bad.Body.String(), `"reference":"missing.png"`) || strings.Contains(bad.Body.String(), "private-value") {
+		t.Fatal("missing or unsafe image diagnostic")
+	}
 	w := upload("POST", api, "", "<h1>test</h1>")
 	if w.Code != 201 {
 		t.Fatalf("publish %d %s", w.Code, w.Body)
@@ -221,5 +226,27 @@ func TestCustomPresentationLifecycle(t *testing.T) {
 	}
 	if w = get(base, cookie); w.Code != 200 || !strings.Contains(w.Body.String(), "layout-dashboard") || !strings.Contains(w.Body.String(), "#88c0d0") {
 		t.Fatal("switched render")
+	}
+}
+
+func TestOpaqueRequestID(t *testing.T) {
+	h := New(config.Server{MaxConcurrent: 1}, nil)
+	seen := map[string]bool{}
+	for i := 0; i < 10; i++ {
+		r := httptest.NewRequest("GET", "/api/v1/spaces/example/shares", nil)
+		r.Header.Set("X-Request-ID", "client-secret.example.local")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var result struct {
+			RequestID string `json:"request_id"`
+		}
+		if w.Code != 401 || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+			t.Fatal("unexpected response")
+		}
+		decoded, err := base64.RawURLEncoding.DecodeString(result.RequestID)
+		if err != nil || len(decoded) != 16 || seen[result.RequestID] || strings.Contains(w.Body.String(), "client-secret") {
+			t.Fatal("request ID is not opaque and unique")
+		}
+		seen[result.RequestID] = true
 	}
 }

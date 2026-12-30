@@ -109,7 +109,7 @@ with tempfile.TemporaryDirectory(prefix="xshr-smoke-") as temp:
         (d/"secrets").mkdir()
         shutil.copyfile(d/"cookie", d/"secrets/xshr-cookie")
         (d/"secrets/xshr-cookie").chmod(0o444)
-        cfg = (ROOT/"deploy/compose.yaml").read_text().replace("image: ${XSHR_IMAGE:-ghcr.io/sincerefly/xshr:v0.1.0}", f"build:\n      context: {json.dumps(str(ROOT))}\n    image: xshr:smoke-{d.name}").replace("127.0.0.1:8080:8080", f"127.0.0.1:{backend}:8080")
+        cfg = (ROOT/"deploy/compose.yaml").read_text().replace("image: ${XSHR_IMAGE:-ghcr.io/sincerefly/xshr:v0.1.1}", f"build:\n      context: {json.dumps(str(ROOT))}\n    image: xshr:smoke-{d.name}").replace("127.0.0.1:8080:8080", f"127.0.0.1:{backend}:8080")
         (d/"compose.yaml").write_text(cfg)
         compose = ["docker", "compose", "-p", "xshr-smoke-"+secrets.token_hex(4), "-f", str(d/"compose.yaml")]
     def start():
@@ -177,12 +177,16 @@ with tempfile.TemporaryDirectory(prefix="xshr-smoke-") as temp:
         if args.browser:
             report=cli("publish",str(ROOT/"tests/fixtures/report"),"--template","report")
             app=cli("publish",str(ROOT/"tests/fixtures/app"),"--template","none")
-            md.write_text("# Markdown smoke\n\n[External](https://example.com/)\n\n- [x] done\n- [ ] todo\n\n```go\npackage main\n```")
+            md.write_text("# Markdown smoke\n\n[External](https://example.com/) [HTTP](http://example.com/) [relative](./b.md#sec) [unsafe](../b.md) visit www.example.com\n\n- [x] done\n- [ ] todo\n\n```go\npackage main\n```")
             notes=cli("publish",str(md),"--template","report")
             benv=dict(os.environ,XSHR_REPORT_URL=report["url"],XSHR_APP_URL=app["url"],XSHR_MARKDOWN_URL=notes["url"],XSHR_TEST_TLS="1")
-            if args.screenshot: benv["XSHR_SCREENSHOT"]=args.screenshot
+            if args.screenshot:
+                demo=cli("publish",str(ROOT/"examples/incident-report"),"--entry","index.html","--template","report","--style","light")
+                benv["XSHR_EXAMPLE_URL"]=demo["url"]
+                benv["XSHR_SCREENSHOT"]=args.screenshot
             subprocess.run(["node",str(ROOT/"tests/browser-smoke.cjs")],env=benv,check=True)
             cli("delete",report["id"]);cli("delete",app["id"]);cli("delete",notes["id"])
+            if args.screenshot: cli("delete",demo["id"])
         if expiring:
             time.sleep(max(0, 62-(time.monotonic()-expiry_start)))
             check_key(expiring["url"],404)

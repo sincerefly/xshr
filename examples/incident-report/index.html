@@ -1,0 +1,37 @@
+<header>
+  <p><span class="badge">RESOLVED</span> <span class="badge">Synthetic example</span></p>
+  <h1>Checkout latency investigation</h1>
+  <p>Payments API · Incident review · 10:00–11:00 UTC</p>
+</header>
+<section class="metrics">
+  <div class="metric">Peak p99<strong>1,240 ms</strong>Before mitigation</div>
+  <div class="metric">Recovered p99<strong>168 ms</strong>After rollback</div>
+  <div class="metric">Error rate<strong>0.06%</strong>Back to baseline</div>
+</section>
+<p class="alert"><strong>Conclusion:</strong> A connection pool regression increased checkout latency. Rolling back the configuration restored normal throughput. No payment data was lost in this synthetic scenario.</p>
+<section>
+  <h2>Latency trend (p99, ms)</h2>
+  <div class="chart" data-source="latency.json" aria-label="Checkout latency trend"></div>
+</section>
+<section>
+  <h2>Evidence by service</h2>
+  <input data-filter placeholder="Filter services or findings" aria-label="Filter evidence">
+  <table data-sortable>
+    <thead><tr><th>Service</th><th>Peak p99 (ms)</th><th>Recovered (ms)</th><th>Finding</th></tr></thead>
+    <tbody>
+      <tr><td>checkout-api</td><td>1240</td><td>168</td><td>Connection pool saturation</td></tr>
+      <tr><td>payment-gateway</td><td>415</td><td>142</td><td>Downstream retry pressure</td></tr>
+      <tr><td>order-service</td><td>320</td><td>119</td><td>Recovered after rollback</td></tr>
+      <tr><td>webhook-worker</td><td>95</td><td>91</td><td>No material impact</td></tr>
+    </tbody>
+  </table>
+</section>
+<section>
+  <h2>Timeline and next steps</h2>
+  <div class="timeline">
+    <p><strong>10:10</strong> — Alert triggered on checkout latency.</p>
+    <p><strong>10:25</strong> — Pool configuration isolated as the cause.</p>
+    <p><strong>10:35</strong> — Rollback completed; latency stabilized.</p>
+  </div>
+  <details><summary>Follow-up actions</summary><ul><li>Add connection pool saturation to the pre-release checklist.</li><li>Validate p99 under representative load before rollout.</li></ul></details>
+</section>

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -35,6 +36,13 @@ type Server struct {
 	limiter *failureLimiter
 }
 
+type requestIDKey struct{}
+
+func requestID(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
+}
+
 func New(c config.Server, s *store.Store) http.Handler {
 	h := &Server{C: c, S: s, uploads: make(chan struct{}, c.MaxConcurrent), limiter: newFailureLimiter(c.TrustedProxies)}
 	r := chi.NewRouter()
@@ -42,10 +50,10 @@ func New(c config.Server, s *store.Store) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// Generate a local ID; do not log arbitrary client-provided values.
 			r.Header.Del(middleware.RequestIDHeader)
-			next.ServeHTTP(w, r)
+			ctx := context.WithValue(r.Context(), requestIDKey{}, share.Random(16))
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	})
-	r.Use(middleware.RequestID)
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
@@ -53,7 +61,7 @@ func New(c config.Server, s *store.Store) http.Handler {
 			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 			defer func() {
 				status := ww.Status()
-				slog.Info("HTTP", "request_id", middleware.GetReqID(r.Context()), "method", r.Method, "status", status, "bytes", ww.BytesWritten(), "elapsed_ms", time.Since(start).Milliseconds())
+				slog.Info("HTTP", "request_id", requestID(r.Context()), "method", r.Method, "status", status, "bytes", ww.BytesWritten(), "elapsed_ms", time.Since(start).Milliseconds())
 				if status == 401 || status == 403 || status == 404 {
 					h.limiter.record(source, time.Now())
 				}
@@ -72,7 +80,7 @@ func New(c config.Server, s *store.Store) http.Handler {
 			defer func() {
 				if recovered := recover(); recovered != nil {
 					// Panic text and filesystem paths can contain credentials.
-					slog.Error("request panic", "request_id", middleware.GetReqID(r.Context()), "panic_type", fmt.Sprintf("%T", recovered), "stack", string(debug.Stack()))
+					slog.Error("request panic", "request_id", requestID(r.Context()), "panic_type", fmt.Sprintf("%T", recovered), "stack", string(debug.Stack()))
 					fail(w, r, 500, "operation_failed")
 				}
 			}()
@@ -120,11 +128,19 @@ func write(w http.ResponseWriter, status int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 func fail(w http.ResponseWriter, r *http.Request, status int, code string) {
-	write(w, status, map[string]any{"error": map[string]string{"code": code, "message": code}, "request_id": middleware.GetReqID(r.Context())})
+	write(w, status, map[string]any{"error": map[string]string{"code": code, "message": code}, "request_id": requestID(r.Context())})
 }
 func failRender(w http.ResponseWriter, r *http.Request, e error) {
-	slog.Warn("render failed", "request_id", middleware.GetReqID(r.Context()), "detail", render.ErrorCode(e))
-	write(w, 400, map[string]any{"error": map[string]string{"code": "render_failed", "message": "render_failed", "detail": render.ErrorCode(e)}, "request_id": middleware.GetReqID(r.Context())})
+	slog.Warn("render failed", "request_id", requestID(r.Context()), "detail", render.ErrorCode(e))
+	detail := map[string]string{"code": "render_failed", "message": "render_failed", "detail": render.ErrorCode(e)}
+	element, ref := render.ErrorLocation(e)
+	if element != "" {
+		detail["element"] = element
+	}
+	if ref != "" {
+		detail["reference"] = ref
+	}
+	write(w, 400, map[string]any{"error": detail, "request_id": requestID(r.Context())})
 }
 func errOut(w http.ResponseWriter, r *http.Request, e error) {
 	switch {
@@ -135,7 +151,7 @@ func errOut(w http.ResponseWriter, r *http.Request, e error) {
 	case errors.Is(e, share.ErrCapacity):
 		fail(w, r, 507, "insufficient_storage")
 	default:
-		attrs := []any{"request_id", middleware.GetReqID(r.Context()), "type", fmt.Sprintf("%T", e)}
+		attrs := []any{"request_id", requestID(r.Context()), "type", fmt.Sprintf("%T", e)}
 		var pathErr *os.PathError
 		if errors.As(e, &pathErr) {
 			attrs = append(attrs, "operation", pathErr.Op, "cause_type", fmt.Sprintf("%T", pathErr.Err))
