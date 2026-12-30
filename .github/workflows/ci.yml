@@ -36,7 +36,7 @@ jobs:
         env:
           PLAYWRIGHT_MODULE: /tmp/xshr-browser/node_modules/playwright
         run: python3 tests/smoke.py --compose --browser --expiry --binary ./xshr --screenshot /tmp/xshr-report-example.png
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: report-example
           path: /tmp/xshr-report-example.png
