@@ -10,6 +10,7 @@ import (
 type CommandError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	Detail  string `json:"detail,omitempty"`
 	Status  int    `json:"status,omitempty"`
 }
 
@@ -45,15 +46,34 @@ var advice = map[string]string{
 	"operation_failed":               "Check server health and logs.",
 }
 
+var renderAdvice = map[string]string{
+	"unsupported_element":            "Use supported semantic HTML elements or template none for a standalone page.",
+	"unsupported_link":               "Use a local path, fragment, HTTPS or mailto link.",
+	"unsupported_image_reference":    "Download the image locally and reference the local file.",
+	"unsupported_image_type":         "Use PNG, JPEG, GIF or WebP.",
+	"unsupported_resource_reference": "Use local resources; remote scripts and stylesheets are not supported.",
+	"missing_resource":               "A referenced local resource is missing; review the upload file list.",
+	"resource_too_large":             "Reduce the referenced resource size.",
+	"invalid_content":                "Check the input content and presentation.",
+}
+
 func serverError(status int, b []byte) error {
 	var response struct {
 		Error struct {
-			Code string `json:"code"`
+			Code   string `json:"code"`
+			Detail string `json:"detail"`
 		} `json:"error"`
 	}
 	_ = json.Unmarshal(b, &response)
 	if msg, ok := advice[response.Error.Code]; ok {
-		return &CommandError{Code: response.Error.Code, Message: msg, Status: status}
+		detail := ""
+		if response.Error.Code == "render_failed" {
+			if advice, ok := renderAdvice[response.Error.Detail]; ok {
+				detail = response.Error.Detail
+				msg = advice
+			}
+		}
+		return &CommandError{Code: response.Error.Code, Message: msg, Detail: detail, Status: status}
 	}
 	return &CommandError{Code: "server_error", Message: "Check server health, configuration and version.", Status: status}
 }

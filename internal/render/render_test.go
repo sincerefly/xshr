@@ -1,6 +1,8 @@
 package render
 
 import (
+	"bytes"
+	"golang.org/x/net/html"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,13 +15,15 @@ func TestTemplates(t *testing.T) {
 			d := t.TempDir()
 			os.Mkdir(filepath.Join(d, "files"), 0700)
 			os.WriteFile(filepath.Join(d, "files", "index.html"), []byte(Example(name)), 0600)
-			if e := Build(d, "index.html", name); e != nil {
+			hashes, e := BuildAllWithHashes(d, "index.html", name, "auto")
+			if e != nil {
 				t.Fatal(e)
 			}
 			b, e := os.ReadFile(filepath.Join(d, "rendered/index.html"))
-			if e != nil || !strings.Contains(string(b), "Investigation report") || len(HashScripts(b)) == 0 {
+			if e != nil || !strings.Contains(string(b), "Investigation report") || len(hashes) == 0 {
 				t.Fatal(e)
 			}
+			assertScriptHashes(t, b, hashes)
 		})
 	}
 }
@@ -101,5 +105,61 @@ func TestCustomPresentation(t *testing.T) {
 		if e := BuildPresentation(d, "index.md", "custom", "custom"); e == nil {
 			t.Fatal("accepted invalid style")
 		}
+	}
+}
+
+func assertScriptHashes(t *testing.T, b []byte, hashes []string) {
+	t.Helper()
+	doc, e := html.Parse(bytes.NewReader(b))
+	if e != nil {
+		t.Fatal(e)
+	}
+	var actual []string
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "script" && n.FirstChild != nil {
+			actual = append(actual, scriptHash(n.FirstChild.Data))
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	if strings.Join(actual, " ") != strings.Join(hashes, " ") {
+		t.Fatal("script bytes differ from trusted hashes")
+	}
+}
+func TestMarkdownRendering(t *testing.T) {
+	d := t.TempDir()
+	os.Mkdir(filepath.Join(d, "files"), 0700)
+	p := filepath.Join(d, "files", "index.md")
+	os.WriteFile(p, []byte("# My & title\n\n[ext](https://example.com) [mail](mailto:hi@example.com)\n\n- [x] done\n- [ ] todo\n\n```go\npackage main\n```\n\n```mermaid\ngraph TD; A-->B\n```"), 0600)
+	hashes, e := BuildAllWithHashes(d, "index.md", "default", "auto")
+	if e != nil {
+		t.Fatal(e)
+	}
+	b, e := os.ReadFile(filepath.Join(d, "rendered/index.md"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, v := range []string{"<title>My &amp; title</title>", `href="https://example.com"`, `href="mailto:hi@example.com"`, `rel="noopener noreferrer"`, `type="checkbox"`, `disabled=""`, ".hljs-keyword"} {
+		if !strings.Contains(string(b), v) {
+			t.Fatalf("missing %s", v)
+		}
+	}
+	assertScriptHashes(t, b, hashes)
+	injected := scriptHash("untrusted code")
+	for _, h := range AllowedScriptHashes(nil) {
+		if h == injected {
+			t.Fatal("untrusted script allowed")
+		}
+	}
+	os.WriteFile(p, []byte("![remote](https://example.com/image.png)"), 0600)
+	if e = Build(d, "index.md", "default"); ErrorCode(e) != "unsupported_image_reference" {
+		t.Fatal(e)
+	}
+	os.WriteFile(p, []byte("![missing](missing.png)"), 0600)
+	if e = Build(d, "index.md", "default"); ErrorCode(e) != "missing_resource" {
+		t.Fatal(e)
 	}
 }

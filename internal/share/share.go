@@ -32,6 +32,7 @@ type Meta struct {
 	Revision        string     `json:"revision"`
 	Entry           string     `json:"entry"`
 	Template        string     `json:"template"`
+	ScriptHashes    []string   `json:"script_hashes,omitempty"`
 	TemplateVersion string     `json:"template_version"`
 	Style           string     `json:"style,omitempty"`
 	StyleVersion    string     `json:"style_version,omitempty"`
@@ -44,7 +45,7 @@ type Meta struct {
 	Bytes           int64      `json:"bytes"`
 }
 
-func (m Meta) Public() Meta              { m.KeyHash = ""; return m }
+func (m Meta) Public() Meta              { m.KeyHash = ""; m.ScriptHashes = nil; return m }
 func (m Meta) Active(now time.Time) bool { return m.Expires == nil || now.Before(*m.Expires) }
 func SpaceOK(s string) bool {
 	return spaceRE.MatchString(s) && s != "api" && s != "healthz" && s != "readyz"

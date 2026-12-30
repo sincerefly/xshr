@@ -36,7 +36,7 @@ type clientConfig struct {
 }
 type opts struct {
 	cfg, server, space string
-	json, verbose      bool
+	json               bool
 }
 type client struct {
 	server, space, token string
@@ -179,7 +179,6 @@ func New() *cobra.Command {
 	f.StringVar(&o.server, "server", "", "server origin")
 	f.StringVar(&o.space, "space", "", "space")
 	f.BoolVar(&o.json, "json", false, "machine-readable output")
-	f.BoolVar(&o.verbose, "verbose", false, "verbose diagnostics")
 	r.AddCommand(&cobra.Command{Use: "version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, a []string) error {
 		return output(c, o, versionInfo())
 	}})

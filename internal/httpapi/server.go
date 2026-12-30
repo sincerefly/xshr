@@ -18,8 +18,10 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,6 +38,13 @@ type Server struct {
 func New(c config.Server, s *store.Store) http.Handler {
 	h := &Server{C: c, S: s, uploads: make(chan struct{}, c.MaxConcurrent), limiter: newFailureLimiter(c.TrustedProxies)}
 	r := chi.NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Generate a local ID; do not log arbitrary client-provided values.
+			r.Header.Del(middleware.RequestIDHeader)
+			next.ServeHTTP(w, r)
+		})
+	})
 	r.Use(middleware.RequestID)
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -44,7 +53,7 @@ func New(c config.Server, s *store.Store) http.Handler {
 			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 			defer func() {
 				status := ww.Status()
-				slog.Info("HTTP", "method", r.Method, "status", status, "bytes", ww.BytesWritten(), "elapsed_ms", time.Since(start).Milliseconds())
+				slog.Info("HTTP", "request_id", middleware.GetReqID(r.Context()), "method", r.Method, "status", status, "bytes", ww.BytesWritten(), "elapsed_ms", time.Since(start).Milliseconds())
 				if status == 401 || status == 403 || status == 404 {
 					h.limiter.record(source, time.Now())
 				}
@@ -61,9 +70,10 @@ func New(c config.Server, s *store.Store) http.Handler {
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer func() {
-				if recover() != nil {
-					slog.Error("request panic")
-					http.Error(w, "internal error", 500)
+				if recovered := recover(); recovered != nil {
+					// Panic text and filesystem paths can contain credentials.
+					slog.Error("request panic", "request_id", middleware.GetReqID(r.Context()), "panic_type", fmt.Sprintf("%T", recovered), "stack", string(debug.Stack()))
+					fail(w, r, 500, "operation_failed")
 				}
 			}()
 			w.Header().Set("Cache-Control", "private, no-store")
@@ -112,6 +122,10 @@ func write(w http.ResponseWriter, status int, v any) {
 func fail(w http.ResponseWriter, r *http.Request, status int, code string) {
 	write(w, status, map[string]any{"error": map[string]string{"code": code, "message": code}, "request_id": middleware.GetReqID(r.Context())})
 }
+func failRender(w http.ResponseWriter, r *http.Request, e error) {
+	slog.Warn("render failed", "request_id", middleware.GetReqID(r.Context()), "detail", render.ErrorCode(e))
+	write(w, 400, map[string]any{"error": map[string]string{"code": "render_failed", "message": "render_failed", "detail": render.ErrorCode(e)}, "request_id": middleware.GetReqID(r.Context())})
+}
 func errOut(w http.ResponseWriter, r *http.Request, e error) {
 	switch {
 	case errors.Is(e, share.ErrNotFound):
@@ -121,7 +135,12 @@ func errOut(w http.ResponseWriter, r *http.Request, e error) {
 	case errors.Is(e, share.ErrCapacity):
 		fail(w, r, 507, "insufficient_storage")
 	default:
-		slog.Warn("operation failed", "type", fmt.Sprintf("%T", e))
+		attrs := []any{"request_id", middleware.GetReqID(r.Context()), "type", fmt.Sprintf("%T", e)}
+		var pathErr *os.PathError
+		if errors.As(e, &pathErr) {
+			attrs = append(attrs, "operation", pathErr.Op, "cause_type", fmt.Sprintf("%T", pathErr.Err))
+		}
+		slog.Error("operation failed", attrs...)
 		fail(w, r, 500, "operation_failed")
 	}
 }
@@ -406,8 +425,9 @@ func (h *Server) upload(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "extra_part")
 		return
 	}
-	if e = render.BuildAllPresentation(stage, man.Entry, name, style); e != nil {
-		fail(w, r, 400, "render_failed")
+	hashes, e := render.BuildAllWithHashes(stage, man.Entry, name, style)
+	if e != nil {
+		failRender(w, r, e)
 		return
 	}
 	tv, sv, e := render.Versions(stage, name, style)
@@ -415,7 +435,7 @@ func (h *Server) upload(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "invalid_presentation")
 		return
 	}
-	m := share.Meta{Entry: man.Entry, Template: name, TemplateVersion: tv, Style: style, StyleVersion: sv, Count: count, Bytes: total}
+	m := share.Meta{Entry: man.Entry, Template: name, TemplateVersion: tv, ScriptHashes: hashes, Style: style, StyleVersion: sv, Count: count, Bytes: total}
 	m, secret, e := h.S.Commit(k, stage, expected, m, func(now time.Time, prev *share.Meta) (*time.Time, error) {
 		if prev != nil && man.TTL == "" {
 			return prev.Expires, nil
@@ -535,16 +555,10 @@ func (h *Server) read(w http.ResponseWriter, r *http.Request) {
 		script := "'none'"
 		sandbox := "sandbox"
 		if isRendered {
-			b, e := io.ReadAll(f)
-			if e != nil {
-				http.NotFound(w, r)
-				return
-			}
-			f.Seek(0, 0)
-			hashes := render.HashScripts(b)
+			hashes := render.AllowedScriptHashes(m.ScriptHashes)
 			if len(hashes) > 0 {
 				script = strings.Join(hashes, " ")
-				sandbox = "sandbox allow-scripts"
+				sandbox = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox"
 			}
 		} else if sp.AllowScripts {
 			script = "'unsafe-inline' " + allowed

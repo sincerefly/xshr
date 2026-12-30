@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/sincerefly/xshr/internal/share"
 	"github.com/yuin/goldmark"
@@ -15,6 +16,7 @@ import (
 	"html/template"
 	"io"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,7 +100,7 @@ func chartJSON(root, p string) (string, error) {
 	return string(b), e
 }
 
-var tags = fields("header main section article footer h1 h2 h3 h4 h5 h6 p div span strong b em i small mark del s sub sup ul ol li dl dt dd blockquote pre code details summary table thead tbody tfoot tr th td a img br hr input label button")
+var tags = fields("header main section article footer figure figcaption h1 h2 h3 h4 h5 h6 p div span strong b em i small mark del s sub sup ul ol li dl dt dd blockquote pre code details summary table thead tbody tfoot tr th td a img br hr input label button")
 
 func fields(s string) map[string]bool {
 	m := map[string]bool{}
@@ -113,10 +115,23 @@ func safeURL(s string) bool {
 	}
 	return share.PathOK(s) && !strings.ContainsAny(s, "?#%")
 }
+func externalLink(s string) bool {
+	u, e := url.Parse(s)
+	if e != nil || strings.ContainsAny(s, "\r\n\t\\") {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return u.Hostname() != "" && u.User == nil
+	case "mailto":
+		return u.Opaque != "" && u.Host == ""
+	}
+	return false
+}
 func clean(n *html.Node, root string, features map[string]bool) error {
 	if n.Type == html.ElementNode {
-		if !tags[n.Data] {
-			return fmt.Errorf("unsupported element %s", n.Data)
+		if n.Namespace != "" || !tags[n.Data] {
+			return inputError("unsupported_element")
 		}
 		attrs := []html.Attribute{}
 		for _, a := range n.Attr {
@@ -132,9 +147,30 @@ func clean(n *html.Node, root string, features map[string]bool) error {
 				if a.Key == "class" && strings.Contains(a.Val, "language-") {
 					features["highlight"] = true
 				}
-			case "src", "href":
-				if safeURL(a.Val) {
+			case "href":
+				if n.Data == "a" {
+					if externalLink(a.Val) {
+						attrs = append(attrs, a, html.Attribute{Key: "target", Val: "_blank"}, html.Attribute{Key: "rel", Val: "noopener noreferrer"})
+					} else if safeURL(a.Val) {
+						attrs = append(attrs, a)
+					} else {
+						return inputError("unsupported_link")
+					}
+				}
+			case "src":
+				if n.Data == "img" {
+					if !safeURL(a.Val) {
+						return inputError("unsupported_image_reference")
+					}
 					attrs = append(attrs, a)
+				}
+			case "type":
+				if n.Data == "input" && strings.EqualFold(a.Val, "checkbox") {
+					attrs = append(attrs, html.Attribute{Key: "type", Val: "checkbox"}, html.Attribute{Key: "disabled", Val: ""})
+				}
+			case "checked":
+				if n.Data == "input" && strings.EqualFold(getAttr(n, "type"), "checkbox") {
+					attrs = append(attrs, html.Attribute{Key: "checked", Val: ""})
 				}
 			case "data-source":
 				if n.Data == "div" {
@@ -157,12 +193,15 @@ func clean(n *html.Node, root string, features map[string]bool) error {
 	return nil
 }
 
-var layout = template.Must(template.New("page").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shared document</title>{{if .CSS}}<style>{{.CSS}}</style>{{end}}</head><body class="template-{{.Name}} style-{{.Style}}">{{.Body}}{{range .Scripts}}<script>{{.}}</script>{{end}}</body></html>`))
+var layout = template.Must(template.New("page").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Title}}</title>{{if .CSS}}<style>{{.CSS}}</style>{{end}}</head><body class="template-{{.Name}} style-{{.Style}}">{{.Body}}{{range .Scripts}}<script>{{.}}</script>{{end}}</body></html>`))
 
 func Build(stage, entry, name string) error {
 	return BuildPresentation(stage, entry, name, DefaultStyle(name))
 }
 func BuildPresentation(stage, entry, name, style string) error {
+	return buildPresentation(stage, entry, name, style, nil)
+}
+func buildPresentation(stage, entry, name, style string, hashes *[]string) error {
 	if _, ok := Lookup(name); !ok && name != "custom" {
 		return fmt.Errorf("unknown template")
 	}
@@ -211,16 +250,26 @@ func BuildPresentation(stage, entry, name, style string) error {
 		return e
 	}
 	var scripts []template.JS
+	var selected []string
+	addScript := func(v []byte) {
+		// HTML parsing normalizes newlines; hash the same normalized trusted bytes.
+		text := strings.ReplaceAll(strings.ReplaceAll(string(v), "\r\n", "\n"), "\r", "\n")
+		scripts = append(scripts, template.JS(text))
+		selected = append(selected, scriptHash(text))
+	}
 	for _, f := range []struct{ k, p string }{{"charts", "echarts.min.js"}, {"highlight", "highlight.min.js"}, {"mermaid", "mermaid.min.js"}} {
 		if features[f.k] {
 			v, e := assets.ReadFile("assets/" + f.p)
 			if e == nil {
-				scripts = append(scripts, template.JS(v))
+				addScript(v)
 			}
 		}
 	}
 	js, _ := assets.ReadFile("assets/ui.js")
-	scripts = append(scripts, template.JS(js))
+	addScript(js)
+	if hashes != nil {
+		*hashes = selected
+	}
 	dir := filepath.Join(stage, "rendered")
 	if e = os.MkdirAll(filepath.Join(dir, filepath.Dir(entry)), 0700); e != nil {
 		return e
@@ -232,37 +281,91 @@ func BuildPresentation(stage, entry, name, style string) error {
 	defer f.Close()
 	return layout.Execute(f, struct {
 		Name    string
+		Title   string
 		Style   string
 		CSS     template.CSS
 		Body    template.HTML
 		Scripts []template.JS
-	}{name, style, template.CSS(css), template.HTML(body), scripts})
+	}{name, documentTitle(nodes), style, template.CSS(css), template.HTML(body), scripts})
 }
-func HashScripts(b []byte) []string { // hashes for exactly the inline scripts emitted by the renderer
-	doc, e := html.Parse(bytes.NewReader(b))
-	if e != nil {
-		return nil
-	}
+func scriptHash(text string) string {
+	h := sha256.Sum256([]byte(text))
+	return "'sha256-" + base64.StdEncoding.EncodeToString(h[:]) + "'"
+}
+
+// TrustedScriptHashes is also used for pre-v0.1.0 revisions without stored hashes.
+// No uploaded or rendered page is ever parsed to authorize scripts.
+var trustedHashes = func() []string {
 	out := []string{}
-	var walk func(*html.Node)
-	walk = func(n *html.Node) {
-		if n.Type == html.ElementNode && n.Data == "script" && n.FirstChild != nil {
-			h := sha256.Sum256([]byte(n.FirstChild.Data))
-			out = append(out, "'sha256-"+base64.StdEncoding.EncodeToString(h[:])+"'")
+	for _, name := range []string{"echarts.min.js", "highlight.min.js", "mermaid.min.js", "ui.js"} {
+		b, e := assets.ReadFile("assets/" + name)
+		if e != nil {
+			panic("missing embedded script")
+		}
+		out = append(out, scriptHash(strings.ReplaceAll(strings.ReplaceAll(string(b), "\r\n", "\n"), "\r", "\n")))
+	}
+	return out
+}()
+
+func AllowedScriptHashes(stored []string) []string {
+	if len(stored) == 0 {
+		return append([]string(nil), trustedHashes...)
+	}
+	// The list is generated on publication and lives in private metadata.
+	// Validate syntax, allowing older renderer asset versions after an upgrade.
+	out := []string{}
+	for _, h := range stored {
+		if !strings.HasPrefix(h, "'sha256-") || !strings.HasSuffix(h, "'") {
+			continue
+		}
+		b, e := base64.StdEncoding.DecodeString(h[8 : len(h)-1])
+		if e == nil && len(b) == sha256.Size {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+func documentTitle(nodes []*html.Node) string {
+	var text func(*html.Node) string
+	text = func(n *html.Node) string {
+		if n.Type == html.TextNode {
+			return n.Data
+		}
+		var b strings.Builder
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			b.WriteString(text(c))
+		}
+		return b.String()
+	}
+	var find func(*html.Node) string
+	find = func(n *html.Node) string {
+		if n.Type == html.ElementNode && n.Data == "h1" {
+			return strings.TrimSpace(text(n))
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			walk(c)
+			if v := find(c); v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+	for _, n := range nodes {
+		if v := find(n); v != "" {
+			r := []rune(v)
+			if len(r) > 200 {
+				r = r[:200]
+			}
+			return string(r)
 		}
 	}
-	walk(doc)
-	return out
+	return "Shared document"
 }
 
 // inlineResource reads a bounded local resource. The document remains isolated
 // even when the browser refuses cookies on opaque-origin subrequests.
 func inlineResource(root, ref string) ([]byte, error) {
 	if !safeURL(ref) || strings.HasPrefix(ref, "#") {
-		return nil, fmt.Errorf("unsupported resource reference")
+		return nil, inputError("unsupported_resource_reference")
 	}
 	r, e := os.OpenRoot(root)
 	if e != nil {
@@ -271,12 +374,15 @@ func inlineResource(root, ref string) ([]byte, error) {
 	defer r.Close()
 	f, e := r.Open(ref)
 	if e != nil {
+		if errors.Is(e, os.ErrNotExist) {
+			return nil, inputError("missing_resource")
+		}
 		return nil, e
 	}
 	defer f.Close()
 	b, e := io.ReadAll(io.LimitReader(f, 16<<20+1))
 	if e != nil || len(b) > 16<<20 {
-		return nil, fmt.Errorf("resource too large")
+		return nil, inputError("resource_too_large")
 	}
 	return b, nil
 }
@@ -303,7 +409,10 @@ func putAttr(n *html.Node, k, v string) {
 }
 func dataImage(root, ref string) (string, error) {
 	if strings.HasPrefix(ref, "data:") {
-		return ref, nil
+		if strings.HasPrefix(ref, "data:image/png;base64,") || strings.HasPrefix(ref, "data:image/jpeg;base64,") || strings.HasPrefix(ref, "data:image/gif;base64,") || strings.HasPrefix(ref, "data:image/webp;base64,") {
+			return ref, nil
+		}
+		return "", inputError("unsupported_image_type")
 	}
 	b, e := inlineResource(root, ref)
 	if e != nil {
@@ -311,7 +420,7 @@ func dataImage(root, ref string) (string, error) {
 	}
 	typ := map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}[strings.ToLower(filepath.Ext(ref))]
 	if typ == "" {
-		return "", fmt.Errorf("unsupported image type")
+		return "", inputError("unsupported_image_type")
 	}
 	return "data:" + typ + ";base64," + base64.StdEncoding.EncodeToString(b), nil
 }
@@ -409,7 +518,16 @@ func BuildAll(stage, entry, name string) error {
 	return BuildAllPresentation(stage, entry, name, DefaultStyle(name))
 }
 func BuildAllPresentation(stage, entry, name, style string) error {
-	if e := BuildPresentation(stage, entry, name, style); e != nil {
+	_, e := BuildAllWithHashes(stage, entry, name, style)
+	return e
+}
+func BuildAllWithHashes(stage, entry, name, style string) ([]string, error) {
+	var hashes []string
+	e := buildAllPresentation(stage, entry, name, style, &hashes)
+	return hashes, e
+}
+func buildAllPresentation(stage, entry, name, style string, hashes *[]string) error {
+	if e := buildPresentation(stage, entry, name, style, hashes); e != nil {
 		return e
 	}
 	root := filepath.Join(stage, "files")
