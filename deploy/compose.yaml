@@ -1,0 +1,18 @@
+services:
+  xshr:
+    build:
+      context: ..
+    image: xshr:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - data:/data
+      - ./server.local.yaml:/etc/xshr/server.yaml:ro
+      - ./secrets/xshr-cookie:/run/secrets/xshr-cookie:ro
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+volumes:
+  data:

@@ -31,3 +31,18 @@ func TestUnsafe(t *testing.T) {
 		t.Fatal("accepted executable user content")
 	}
 }
+func TestStandaloneResources(t *testing.T) {
+	d := t.TempDir()
+	root := filepath.Join(d, "files")
+	os.Mkdir(root, 0700)
+	os.WriteFile(filepath.Join(root, "index.html"), []byte("<link rel=\"stylesheet\" href=\"style.css\"><script src=\"app.js\"></script>"), 0600)
+	os.WriteFile(filepath.Join(root, "style.css"), []byte("body{color:red}"), 0600)
+	os.WriteFile(filepath.Join(root, "app.js"), []byte("console.log(1)"), 0600)
+	if e := BuildAll(d, "index.html", "none"); e != nil {
+		t.Fatal(e)
+	}
+	b, e := os.ReadFile(filepath.Join(d, "rendered/index.html"))
+	if e != nil || !strings.Contains(string(b), "console.log(1)") || !strings.Contains(string(b), "body{color:red}") {
+		t.Fatal(e)
+	}
+}

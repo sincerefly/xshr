@@ -1,0 +1,15 @@
+[Unit]
+Description=xshr artifact sharing
+After=network.target
+[Service]
+User=xshr
+Group=xshr
+ExecStart=/usr/local/bin/xshr serve --config /etc/xshr/server.yaml
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/xshr
+PrivateTmp=yes
+[Install]
+WantedBy=multi-user.target

@@ -191,6 +191,9 @@ func Build(stage, entry, name string) error {
 		if e = clean(n, filepath.Join(root, filepath.Dir(entry)), features); e != nil {
 			return e
 		}
+		if e = embedImages(n, filepath.Join(root, filepath.Dir(entry))); e != nil {
+			return e
+		}
 		if e = html.Render(&body, n); e != nil {
 			return e
 		}
@@ -241,4 +244,190 @@ func HashScripts(b []byte) []string { // hashes for exactly the inline scripts e
 	}
 	walk(doc)
 	return out
+}
+
+// inlineResource reads a bounded local resource. The document remains isolated
+// even when the browser refuses cookies on opaque-origin subrequests.
+func inlineResource(root, ref string) ([]byte, error) {
+	if !safeURL(ref) || strings.HasPrefix(ref, "#") {
+		return nil, fmt.Errorf("unsupported resource reference")
+	}
+	r, e := os.OpenRoot(root)
+	if e != nil {
+		return nil, e
+	}
+	defer r.Close()
+	f, e := r.Open(ref)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	b, e := io.ReadAll(io.LimitReader(f, 16<<20+1))
+	if e != nil || len(b) > 16<<20 {
+		return nil, fmt.Errorf("resource too large")
+	}
+	return b, nil
+}
+func getAttr(n *html.Node, k string) string {
+	for _, a := range n.Attr {
+		if a.Key == k {
+			return a.Val
+		}
+	}
+	return ""
+}
+func removeAttr(n *html.Node, k string) {
+	out := n.Attr[:0]
+	for _, a := range n.Attr {
+		if a.Key != k {
+			out = append(out, a)
+		}
+	}
+	n.Attr = out
+}
+func putAttr(n *html.Node, k, v string) {
+	removeAttr(n, k)
+	n.Attr = append(n.Attr, html.Attribute{Key: k, Val: v})
+}
+func dataImage(root, ref string) (string, error) {
+	if strings.HasPrefix(ref, "data:") {
+		return ref, nil
+	}
+	b, e := inlineResource(root, ref)
+	if e != nil {
+		return "", e
+	}
+	typ := map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}[strings.ToLower(filepath.Ext(ref))]
+	if typ == "" {
+		return "", fmt.Errorf("unsupported image type")
+	}
+	return "data:" + typ + ";base64," + base64.StdEncoding.EncodeToString(b), nil
+}
+func embedImages(n *html.Node, root string) error {
+	if n.Type == html.ElementNode && n.Data == "img" {
+		if v := getAttr(n, "src"); v != "" {
+			d, e := dataImage(root, v)
+			if e != nil {
+				return e
+			}
+			putAttr(n, "src", d)
+		}
+		removeAttr(n, "srcset")
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if e := embedImages(c, root); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+func standalone(stage, entry string) error {
+	root := filepath.Join(stage, "files", filepath.Dir(entry))
+	b, e := inlineResource(root, filepath.Base(entry))
+	if e != nil {
+		return e
+	}
+	doc, e := html.Parse(bytes.NewReader(b))
+	if e != nil {
+		return e
+	}
+	if e = embedImages(doc, root); e != nil {
+		return e
+	}
+	var walk func(*html.Node) error
+	walk = func(n *html.Node) error {
+		if n.Type == html.ElementNode {
+			switch n.Data {
+			case "script":
+				if src := getAttr(n, "src"); src != "" {
+					b, e := inlineResource(root, src)
+					if e != nil {
+						return e
+					}
+					if strings.Contains(strings.ToLower(string(b)), "</script") {
+						return fmt.Errorf("script contains closing HTML tag")
+					}
+					removeAttr(n, "src")
+					removeAttr(n, "integrity")
+					for n.FirstChild != nil {
+						n.RemoveChild(n.FirstChild)
+					}
+					n.AppendChild(&html.Node{Type: html.TextNode, Data: string(b)})
+				}
+			case "link":
+				if strings.EqualFold(getAttr(n, "rel"), "stylesheet") {
+					b, e := inlineResource(root, getAttr(n, "href"))
+					if e != nil {
+						return e
+					}
+					if strings.Contains(strings.ToLower(string(b)), "</style") {
+						return fmt.Errorf("stylesheet contains closing HTML tag")
+					}
+					n.Data = "style"
+					n.DataAtom = atom.Style
+					n.Attr = nil
+					n.AppendChild(&html.Node{Type: html.TextNode, Data: string(b)})
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if e := walk(c); e != nil {
+				return e
+			}
+		}
+		return nil
+	}
+	if e = walk(doc); e != nil {
+		return e
+	}
+	var out bytes.Buffer
+	if e = html.Render(&out, doc); e != nil {
+		return e
+	}
+	if out.Len() > 48<<20 {
+		return fmt.Errorf("rendered document too large")
+	}
+	p := filepath.Join(stage, "rendered", entry)
+	if e = os.MkdirAll(filepath.Dir(p), 0700); e != nil {
+		return e
+	}
+	return os.WriteFile(p, out.Bytes(), 0600)
+}
+func BuildAll(stage, entry, name string) error {
+	if e := Build(stage, entry, name); e != nil {
+		return e
+	}
+	root := filepath.Join(stage, "files")
+	var rendered int64
+	return filepath.Walk(root, func(p string, i os.FileInfo, e error) error {
+		if e != nil {
+			return e
+		}
+		if i.IsDir() {
+			return nil
+		}
+		rel, e := filepath.Rel(root, p)
+		if e != nil {
+			return e
+		}
+		ext := strings.ToLower(filepath.Ext(rel))
+		if ext != ".html" && ext != ".htm" {
+			return nil
+		}
+		if rel == entry && name != "none" {
+			return nil
+		}
+		if e = standalone(stage, rel); e != nil {
+			return e
+		}
+		st, e := os.Stat(filepath.Join(stage, "rendered", rel))
+		if e != nil {
+			return e
+		}
+		rendered += st.Size()
+		if rendered > 200<<20 {
+			return fmt.Errorf("rendered resources limit")
+		}
+		return nil
+	})
 }

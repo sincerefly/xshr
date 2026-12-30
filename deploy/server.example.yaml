@@ -1,0 +1,19 @@
+listen: "0.0.0.0:8080"
+public_url: "https://share.example.com"
+data_dir: "/data"
+gc_interval: "30m"
+max_upload_bytes: 100000000
+max_files: 500
+max_concurrent_uploads: 2
+min_free_bytes: 1073741824
+cookie_secret_file: "/run/secrets/xshr-cookie"
+admin_token_hash: "sha256:REPLACE"
+spaces:
+  example:
+    tokens:
+      - id: workstation
+        hash: "sha256:REPLACE"
+    default_ttl: "7d"
+    max_ttl: "30d"
+    allow_permanent: false
+    allow_scripts: true

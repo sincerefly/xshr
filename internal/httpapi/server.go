@@ -14,12 +14,12 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"os"
 	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"xshr/internal/config"
 	"xshr/internal/render"
@@ -28,15 +28,47 @@ import (
 )
 
 type Server struct {
-	C       config.Server
-	S       *store.Store
-	uploads chan struct{}
+	C             config.Server
+	S             *store.Store
+	uploads       chan struct{}
+	failureMu     sync.Mutex
+	failureWindow time.Time
+	failures      int
 }
 
 func New(c config.Server, s *store.Store) http.Handler {
-	h := &Server{c, s, make(chan struct{}, c.MaxConcurrent)}
+	h := &Server{C: c, S: s, uploads: make(chan struct{}, c.MaxConcurrent)}
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
+			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+			defer func() {
+				status := ww.Status()
+				slog.Info("HTTP", "method", r.Method, "status", status, "bytes", ww.BytesWritten(), "elapsed_ms", time.Since(start).Milliseconds())
+				if status == 401 || status == 403 || status == 404 {
+					h.failureMu.Lock()
+					h.failures++
+					h.failureMu.Unlock()
+				}
+			}()
+			h.failureMu.Lock()
+			if time.Since(h.failureWindow) > time.Minute {
+				h.failureWindow = time.Now()
+				h.failures = 0
+			}
+			limited := h.failures >= 600
+			h.failureMu.Unlock()
+			if limited && r.URL.Path != "/healthz" && r.URL.Path != "/readyz" {
+				ww.Header().Set("Retry-After", "60")
+				ww.Header().Set("Cache-Control", "no-store")
+				http.Error(ww, "temporarily rate limited", 429)
+				return
+			}
+			next.ServeHTTP(ww, r)
+		})
+	})
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer func() {
@@ -314,7 +346,7 @@ func (h *Server) upload(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, 400, "extra_part")
 		return
 	}
-	if e = render.Build(stage, man.Entry, name); e != nil {
+	if e = render.BuildAll(stage, man.Entry, name); e != nil {
 		fail(w, r, 400, "render_failed")
 		return
 	}
@@ -388,7 +420,8 @@ func (h *Server) read(w http.ResponseWriter, r *http.Request) {
 		if name == "" {
 			name = m.Entry
 		}
-		return name, !raw && name == m.Entry && m.Template != "none"
+		ext := strings.ToLower(path.Ext(name))
+		return name, !raw && (name == m.Entry && m.Template != "none" || ext == ".html" || ext == ".htm")
 	})
 	if e != nil {
 		http.NotFound(w, r)
@@ -401,7 +434,7 @@ func (h *Server) read(w http.ResponseWriter, r *http.Request) {
 			exp = *m.Expires
 		}
 		http.SetCookie(w, &http.Cookie{Name: "xshr_" + m.ID, Value: h.sign(m, exp.Unix()), Path: base, Expires: exp, HttpOnly: true, Secure: strings.HasPrefix(h.C.PublicURL, "https:"), SameSite: http.SameSiteLaxMode})
-		dest := base + p
+		dest := base + strings.Join(escapePath(p), "/")
 		if p == "" && strings.Contains(m.Entry, "/") {
 			dest = base + strings.Join(escapePath(m.Entry), "/")
 		}
@@ -482,5 +515,3 @@ func escapePath(s string) []string {
 	}
 	return a
 }
-
-var _ = os.ErrNotExist

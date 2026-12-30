@@ -1,2 +1,36 @@
 # xshr
-A lightweight, self-hosted artifact sharing service for humans and AI agents, with customizable templates, private links, and automatic expiration.
+
+Lightweight, self-hosted artifact sharing for humans and agents. One Go binary, local files, expiring links and embedded report templates.
+
+## Build
+
+Go 1.25+, Linux server. CLI also intended for macOS (verify target platform before release).
+```sh
+go build -o xshr ./cmd/xshr
+go test ./...
+./xshr token generate
+```
+
+Copy deploy/server.example.yaml to a private server.local.yaml. Generate separate publishing and administrator tokens and insert their hashes; save only the client token in the environment. Create a random 32-byte cookie secret with a cryptographic RNG, mount it read-only and ensure UID 65532 can read config and secret. For direct use, change listen to 127.0.0.1:8080 and set data_dir and cookie_secret_file to writable/readable local paths. For Compose, run `cd deploy && docker compose up -d --build`. Terminate HTTPS using the included Caddy example and disable query-string logging at every proxy. Do not expose the data directory.
+
+```sh
+export XSHR_SERVER=https://share.example.com
+export XSHR_SPACE=example
+# Set XSHR_TOKEN via a private secret provider.
+xshr doctor
+xshr template example report > report.html
+xshr publish report.html --template report --ttl 7d --json
+xshr list --json
+xshr info ID
+xshr update ID report.html --template report
+xshr rotate ID
+xshr delete ID
+```
+
+Use the initial full URL, including its secret query parameter, when sharing. The browser exchanges it for a short-lived path-scoped cookie and redirects to a clean URL. Anyone holding the original link can read the entire share. It must never be logged or pasted in public channels. Use `?raw=1` or the read key as a Bearer credential to download the original. Existing readers can see updates until expiry or rotation. Deletion and TTL prevent new access but cannot revoke already downloaded data.
+
+Templates include default, report, dashboard, minimal and none. Template content uses a restricted semantic HTML subset; independent HTML is sandboxed with local scripts and offline data only. No external API access, ES modules or browser persistent storage. See docs/design-v1.md. GC runs on startup and every 30 minutes by default. For manual GC, set XSHR_ADMIN_TOKEN and use xshr gc --dry-run.
+
+Back up data and config together before upgrading. Stop the server before manual data edits. Never restore an old snapshot without considering resurrected links.
+
+For opaque-origin browser compatibility, local image, classic script and stylesheet files directly referenced by HTML are inlined when published. Relative files must stay inside the entry's own directory. CSS nested URLs, module scripts and remote URLs are not supported by the initial bundler. Originals remain available as downloads. A global per-minute failure limiter protects the small service, so sustained invalid requests may temporarily rate-limit legitimate traffic.
