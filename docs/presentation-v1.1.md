@@ -25,7 +25,7 @@ document, CSP, auth, and scripts.
   user scripts, or raw HTML document shell. The content slot is inserted as
   parsed nodes. Custom CSS is a UTF-8 self-contained file, appended after base, layout rules,
   and the auto palette defaults. No CSS imports or external URL references; CSP remains the
-  security boundary. Both files have a 1 MiB limit.
+  security boundary. Both files have a 5 MB (5,000,000 bytes) limit.
 - Custom presentation files are independent of content files. They are uploaded
   as separate multipart parts and stored at presentation/template.html and
   presentation/style.css inside the immutable revision. They cannot be read

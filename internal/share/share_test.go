@@ -36,3 +36,19 @@ func FuzzPath(f *testing.F) {
 	f.Add("a/b")
 	f.Fuzz(func(t *testing.T, s string) { _ = PathOK(s) })
 }
+
+func TestPresentationSizeLimit(t *testing.T) {
+	for _, size := range []int64{MaxPresentationBytes - 1, MaxPresentationBytes, MaxPresentationBytes + 1} {
+		m := Manifest{Entry: "index.md", Files: []File{{Part: "content", Path: "index.md", Size: 1}}, TemplateFile: &PresentationFile{Part: "layout", Size: size}}
+		_, err := m.Validate(100_000_000, 500)
+		if (err != nil) != (size > MaxPresentationBytes) {
+			t.Fatalf("template bytes %d: %v", size, err)
+		}
+		m.StyleFile = m.TemplateFile
+		m.TemplateFile = nil
+		_, err = m.Validate(100_000_000, 500)
+		if (err != nil) != (size > MaxPresentationBytes) {
+			t.Fatalf("style bytes %d: %v", size, err)
+		}
+	}
+}

@@ -51,7 +51,7 @@ xshr publish notes.md --template-file layout.html --style-file custom.css
 A custom layout is a managed HTML fragment containing exactly one
 `<!-- xshr:content -->` slot inside main, article, section or div. Custom CSS
 overrides the shared component rules and must be self-contained. Each source
-file is at most 1 MiB and the files are stored privately with the rendered
+file is at most 5 MB (5,000,000 bytes) and the files are stored privately with the rendered
 revision. Omitted template and style options on update retain the prior choices,
 including custom sources. For standalone scripted apps keep using
 `--template none` (style none). See docs/presentation-v1.1.md.

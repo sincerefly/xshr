@@ -130,7 +130,7 @@ type PresentationFile struct {
 	Size int64  `json:"size"`
 }
 
-const MaxPresentationBytes int64 = 1 << 20
+const MaxPresentationBytes int64 = 5_000_000
 
 type Manifest struct {
 	Entry        string            `json:"entry"`
