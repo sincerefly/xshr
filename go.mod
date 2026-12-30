@@ -1,4 +1,4 @@
-module xshr
+module github.com/sincerefly/xshr
 
 go 1.25
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sincerefly/xshr/internal/share"
 	"hash/fnv"
 	"io"
 	"log/slog"
@@ -12,7 +13,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"xshr/internal/share"
 )
 
 type Key struct{ Space, ID string }
@@ -132,6 +132,28 @@ func (s *Store) List(space string, expired bool) []share.Meta {
 		}
 	}
 	return out
+}
+
+// Ready checks that the data directory and its required subdirectories are accessible.
+func (s *Store) Ready() error {
+	for _, d := range []string{"spaces", ".staging", ".trash"} {
+		f, e := os.Open(filepath.Join(s.root, d))
+		if e != nil {
+			return e
+		}
+		i, e := f.Stat()
+		f.Close()
+		if e != nil {
+			return e
+		}
+		if !i.IsDir() {
+			return fmt.Errorf("invalid storage directory")
+		}
+	}
+	if e := syscall.Access(filepath.Join(s.root, ".staging"), 2); e != nil {
+		return e
+	}
+	return s.Free(0)
 }
 func (s *Store) Free(min int64) error {
 	var st syscall.Statfs_t

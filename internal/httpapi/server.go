@@ -9,6 +9,10 @@ import (
 	"fmt"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/sincerefly/xshr/internal/config"
+	"github.com/sincerefly/xshr/internal/render"
+	"github.com/sincerefly/xshr/internal/share"
+	"github.com/sincerefly/xshr/internal/store"
 	"io"
 	"log/slog"
 	"mime"
@@ -19,51 +23,36 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
-	"xshr/internal/config"
-	"xshr/internal/render"
-	"xshr/internal/share"
-	"xshr/internal/store"
 )
 
 type Server struct {
-	C             config.Server
-	S             *store.Store
-	uploads       chan struct{}
-	failureMu     sync.Mutex
-	failureWindow time.Time
-	failures      int
+	C       config.Server
+	S       *store.Store
+	uploads chan struct{}
+	limiter *failureLimiter
 }
 
 func New(c config.Server, s *store.Store) http.Handler {
-	h := &Server{C: c, S: s, uploads: make(chan struct{}, c.MaxConcurrent)}
+	h := &Server{C: c, S: s, uploads: make(chan struct{}, c.MaxConcurrent), limiter: newFailureLimiter(c.TrustedProxies)}
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
+			source := h.limiter.source(r)
 			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 			defer func() {
 				status := ww.Status()
 				slog.Info("HTTP", "method", r.Method, "status", status, "bytes", ww.BytesWritten(), "elapsed_ms", time.Since(start).Milliseconds())
 				if status == 401 || status == 403 || status == 404 {
-					h.failureMu.Lock()
-					h.failures++
-					h.failureMu.Unlock()
+					h.limiter.record(source, time.Now())
 				}
 			}()
-			h.failureMu.Lock()
-			if time.Since(h.failureWindow) > time.Minute {
-				h.failureWindow = time.Now()
-				h.failures = 0
-			}
-			limited := h.failures >= 600
-			h.failureMu.Unlock()
-			if limited && r.URL.Path != "/healthz" && r.URL.Path != "/readyz" {
+			if r.URL.Path != "/healthz" && r.URL.Path != "/readyz" && h.limiter.blocked(source, start) {
 				ww.Header().Set("Retry-After", "60")
 				ww.Header().Set("Cache-Control", "no-store")
-				http.Error(ww, "temporarily rate limited", 429)
+				fail(ww, r, 429, "rate_limited")
 				return
 			}
 			next.ServeHTTP(ww, r)
@@ -89,7 +78,13 @@ func New(c config.Server, s *store.Store) http.Handler {
 		})
 	})
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) { write(w, 200, map[string]string{"status": "ok"}) })
-	r.Get("/readyz", func(w http.ResponseWriter, r *http.Request) { write(w, 200, map[string]string{"status": "ready"}) })
+	r.Get("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		if h.S.Ready() != nil {
+			write(w, 503, map[string]any{"status": "unavailable", "publish_ready": false})
+			return
+		}
+		write(w, 200, map[string]any{"status": "ready", "publish_ready": h.S.Free(h.C.MinFree) == nil})
+	})
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Post("/gc", h.gc)
 		r.Route("/spaces/{space}", func(r chi.Router) {
@@ -172,7 +167,7 @@ func (h *Server) result(m share.Meta, secret string) map[string]any {
 	return out
 }
 func (h *Server) check(w http.ResponseWriter, r *http.Request) {
-	write(w, 200, map[string]any{"status": "ok", "templates": render.Definitions(), "styles": render.Styles(), "max_upload_bytes": h.C.MaxUpload})
+	write(w, 200, map[string]any{"status": "ok", "templates": render.Definitions(), "styles": render.Styles(), "max_upload_bytes": h.C.MaxUpload, "max_files": h.C.MaxFiles, "max_presentation_bytes": share.MaxPresentationBytes, "publish_ready": h.S.Ready() == nil && h.S.Free(h.C.MinFree) == nil})
 }
 func (h *Server) list(w http.ResponseWriter, r *http.Request) {
 	ms := h.S.List(key(r).Space, false)
@@ -272,7 +267,7 @@ func (h *Server) upload(w http.ResponseWriter, r *http.Request) {
 		errOut(w, r, e)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, h.C.MaxUpload+2<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, h.C.MaxUpload+(2<<20))
 	mr, e := r.MultipartReader()
 	if e != nil {
 		fail(w, r, 400, "invalid_multipart")

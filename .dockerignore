@@ -1,0 +1,11 @@
+.git
+data
+**/data
+secrets
+**/secrets
+.env
+**/.env
+*.local.yaml
+**/*.local.yaml
+xshr
+dist

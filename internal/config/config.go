@@ -2,13 +2,14 @@ package config
 
 import (
 	"fmt"
+	"github.com/sincerefly/xshr/internal/share"
 	"go.yaml.in/yaml/v3"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
 	"time"
-	"xshr/internal/share"
 )
 
 type Token struct {
@@ -33,6 +34,7 @@ type Server struct {
 	MinFree          int64            `yaml:"min_free_bytes"`
 	CookieSecretFile string           `yaml:"cookie_secret_file"`
 	AdminHash        string           `yaml:"admin_token_hash"`
+	TrustedProxies   []string         `yaml:"trusted_proxies"`
 	Spaces           map[string]Space `yaml:"spaces"`
 	Secret           []byte           `yaml:"-"`
 }
@@ -67,6 +69,11 @@ func LoadServer(p string) (Server, error) {
 	c.PublicURL = strings.TrimRight(c.PublicURL, "/")
 	if !URLValid(c.PublicURL) || c.MaxUpload <= 0 || c.MaxFiles <= 0 || c.MaxConcurrent <= 0 || c.MinFree < 0 || len(c.Spaces) == 0 {
 		return c, fmt.Errorf("invalid server configuration")
+	}
+	for _, proxy := range c.TrustedProxies {
+		if _, e := netip.ParsePrefix(proxy); e != nil {
+			return c, fmt.Errorf("invalid trusted proxy CIDR")
+		}
 	}
 	if _, e := share.Duration(c.GCInterval); e != nil {
 		return c, e

@@ -11,3 +11,16 @@ with xshr template list --json and xshr style list --json. Choose e.g.
 with one <!-- xshr:content --> slot; use --style-file PATH for self-contained
 CSS. Avoid generating CSS if a built-in style suffices. Do not replace existing
 presentation options on update unless requested.
+
+## Deployment and existing servers
+
+If the user only requests publication, reuse the configured service. Run
+`xshr doctor --json` and check publish_ready, templates, styles and advertised
+limits. If the check fails, explain the failure and do not reinstall or rotate
+credentials. For a new deployment follow ../../docs/deploy.md after confirming
+the target host and domain. Verify using synthetic data and delete the test.
+
+Dry-run validates the local manifest only. Compare its file count and sizes to
+doctor and the approved output list. Use stable JSON error codes on stderr
+(see ../../docs/cli.md). Do not blindly retry writes with unknown outcomes.
+Use list/info to reconcile them, and retain the URL from the initial publication.

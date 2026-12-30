@@ -5,22 +5,24 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sincerefly/xshr/internal/config"
+	"github.com/sincerefly/xshr/internal/httpapi"
+	"github.com/sincerefly/xshr/internal/render"
+	"github.com/sincerefly/xshr/internal/share"
+	"github.com/sincerefly/xshr/internal/store"
 	"github.com/spf13/cobra"
 	"io"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
-	"xshr/internal/config"
-	"xshr/internal/httpapi"
-	"xshr/internal/render"
-	"xshr/internal/share"
-	"xshr/internal/store"
 )
 
 type clientSpace struct {
@@ -53,7 +55,7 @@ func (o *opts) client(c *cobra.Command, admin bool) (client, error) {
 	if p != "" {
 		if i, e := os.Stat(p); e == nil {
 			if i.Mode().Perm()&0077 != 0 {
-				return client{}, fmt.Errorf("client config must be private")
+				return client{}, &CommandError{Code: "unsafe_config", Message: "Restrict client config permissions to the owner."}
 			}
 			if e = config.Load(p, &cc); e != nil {
 				return client{}, e
@@ -71,7 +73,7 @@ func (o *opts) client(c *cobra.Command, admin bool) (client, error) {
 	}
 	srv = strings.TrimRight(srv, "/")
 	if !config.URLValid(srv) {
-		return client{}, fmt.Errorf("invalid server URL")
+		return client{}, &CommandError{Code: "invalid_server", Message: "Set XSHR_SERVER to the HTTPS origin or loopback HTTP URL."}
 	}
 	sp := cc.DefaultSpace
 	if v := os.Getenv("XSHR_SPACE"); v != "" {
@@ -81,18 +83,18 @@ func (o *opts) client(c *cobra.Command, admin bool) (client, error) {
 		sp = o.space
 	}
 	if !admin && !share.SpaceOK(sp) {
-		return client{}, fmt.Errorf("invalid space")
+		return client{}, &CommandError{Code: "invalid_space", Message: "Set XSHR_SPACE to a valid configured space."}
 	}
 	tok := os.Getenv("XSHR_TOKEN")
 	if admin {
 		tok = os.Getenv("XSHR_ADMIN_TOKEN")
 	} else if tok == "" {
 		if strings.TrimRight(cc.Server, "/") != srv {
-			return client{}, fmt.Errorf("server changed; supply explicit token environment")
+			return client{}, &CommandError{Code: "server_changed", Message: "Set the token explicitly for the selected server."}
 		}
 		s := cc.Spaces[sp]
 		if s.Token != "" && s.TokenEnv != "" {
-			return client{}, fmt.Errorf("ambiguous token config")
+			return client{}, &CommandError{Code: "ambiguous_token", Message: "Configure only token_env or token."}
 		}
 		tok = s.Token
 		if s.TokenEnv != "" {
@@ -100,7 +102,7 @@ func (o *opts) client(c *cobra.Command, admin bool) (client, error) {
 		}
 	}
 	if tok == "" {
-		return client{}, fmt.Errorf("missing token")
+		return client{}, &CommandError{Code: "missing_token", Message: "Inject XSHR_TOKEN or XSHR_ADMIN_TOKEN using your secret provider."}
 	}
 	return client{srv, sp, tok, &http.Client{Timeout: 10 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
@@ -119,21 +121,21 @@ func (c client) request(ctx context.Context, method, path string, body io.Reader
 	}
 	resp, e := c.http.Do(r)
 	if e != nil {
-		return nil, fmt.Errorf("request failed")
+		return nil, &CommandError{Code: "request_failed", Message: "Request failed. For a write, check server state before retrying."}
 	}
 	defer resp.Body.Close()
 	b, e := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if e != nil {
-		return nil, fmt.Errorf("response read failed")
+		return nil, &CommandError{Code: "response_failed", Message: "Response read failed. For a write, check server state before retrying."}
 	}
 	if resp.StatusCode >= 300 || resp.StatusCode < 200 {
-		return nil, fmt.Errorf("server status %d", resp.StatusCode)
+		return nil, serverError(resp.StatusCode, b)
 	}
 	if len(b) == 0 {
 		return json.RawMessage("{}"), nil
 	}
 	if !json.Valid(b) {
-		return nil, fmt.Errorf("invalid JSON response")
+		return nil, &CommandError{Code: "invalid_response", Message: "Invalid JSON response; check server URL and compatibility."}
 	}
 	return b, nil
 }
@@ -147,9 +149,27 @@ func output(c *cobra.Command, o *opts, v any) error {
 }
 func idArgs(c *cobra.Command, a []string) error {
 	if len(a) != 1 || !share.IDOK(a[0]) {
-		return fmt.Errorf("valid share ID required")
+		return &CommandError{Code: "invalid_id", Message: "Supply a valid share ID from list or publish."}
 	}
 	return nil
+}
+
+var Version = "dev"
+var Commit = "unknown"
+
+func versionInfo() map[string]string {
+	v, commit := Version, Commit
+	if b, ok := debug.ReadBuildInfo(); ok {
+		if v == "dev" && b.Main.Version != "" && b.Main.Version != "(devel)" {
+			v = b.Main.Version
+		}
+		for _, s := range b.Settings {
+			if commit == "unknown" && s.Key == "vcs.revision" {
+				commit = s.Value
+			}
+		}
+	}
+	return map[string]string{"version": v, "commit": commit}
 }
 func New() *cobra.Command {
 	o := &opts{}
@@ -161,7 +181,7 @@ func New() *cobra.Command {
 	f.BoolVar(&o.json, "json", false, "machine-readable output")
 	f.BoolVar(&o.verbose, "verbose", false, "verbose diagnostics")
 	r.AddCommand(&cobra.Command{Use: "version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, a []string) error {
-		return output(c, o, map[string]string{"version": "1.0.0-dev"})
+		return output(c, o, versionInfo())
 	}})
 	token := &cobra.Command{Use: "token"}
 	token.AddCommand(&cobra.Command{Use: "generate", Args: cobra.NoArgs, RunE: func(c *cobra.Command, a []string) error {
@@ -289,6 +309,7 @@ func New() *cobra.Command {
 	for _, kind := range []string{"list", "info", "delete", "rotate", "doctor", "gc"} {
 		kind := kind
 		var dry bool
+		var cursor string
 		cmd := &cobra.Command{Use: kind, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, a []string) error {
 			cl, e := o.client(cmd, kind == "gc")
 			if e != nil {
@@ -298,6 +319,9 @@ func New() *cobra.Command {
 			switch kind {
 			case "list":
 				p = cl.endpoint("/shares")
+				if cursor != "" {
+					p += "?cursor=" + url.QueryEscape(cursor)
+				}
 			case "info":
 				p = cl.endpoint("/shares/" + a[0])
 			case "delete":
@@ -324,6 +348,9 @@ func New() *cobra.Command {
 		if kind == "info" || kind == "delete" || kind == "rotate" {
 			cmd.Use += " ID"
 			cmd.Args = idArgs
+		}
+		if kind == "list" {
+			cmd.Flags().StringVar(&cursor, "cursor", "", "next page cursor")
 		}
 		if kind == "gc" {
 			cmd.Flags().BoolVar(&dry, "dry-run", false, "report only")

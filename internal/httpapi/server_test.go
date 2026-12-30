@@ -3,6 +3,9 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/sincerefly/xshr/internal/config"
+	"github.com/sincerefly/xshr/internal/share"
+	"github.com/sincerefly/xshr/internal/store"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -11,9 +14,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"xshr/internal/config"
-	"xshr/internal/share"
-	"xshr/internal/store"
 )
 
 func TestLifecycle(t *testing.T) {

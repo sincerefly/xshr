@@ -1,14 +1,15 @@
 package main
 
 import (
-	"fmt"
+	"github.com/sincerefly/xshr/internal/cli"
 	"os"
-	"xshr/internal/cli"
 )
 
 func main() {
-	if e := cli.New().Execute(); e != nil {
-		fmt.Fprintln(os.Stderr, e)
+	c := cli.New()
+	if e := c.Execute(); e != nil {
+		jsonMode, _ := c.PersistentFlags().GetBool("json")
+		cli.ReportError(os.Stderr, e, jsonMode)
 		os.Exit(1)
 	}
 }

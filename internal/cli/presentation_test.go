@@ -3,10 +3,10 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/sincerefly/xshr/internal/share"
 	"os"
 	"path/filepath"
 	"testing"
-	"xshr/internal/share"
 )
 
 func TestPresentationDryRun(t *testing.T) {

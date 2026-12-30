@@ -39,3 +39,5 @@ go.work.sum
 /.env
 /secrets/
 *.local.yaml
+/deploy/secrets/
+/deploy/.env

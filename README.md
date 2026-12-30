@@ -18,6 +18,12 @@ Copy this prompt into your coding agent:
 
 See the [publishing skill](skills/publish/SKILL.md) and [server configuration](deploy/server.example.yaml).
 
+## Install and deploy
+
+See the [deployment guide](docs/deploy.md), [configuration reference](docs/configuration.md) and [CLI contract](docs/cli.md).
+
+Build from source (or install a tagged version with `go install github.com/sincerefly/xshr/cmd/xshr@VERSION` once a release is available).
+
 ## Build
 
 Go 1.25+, Linux server. CLI also intended for macOS (verify target platform before release).

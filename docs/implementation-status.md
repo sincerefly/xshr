@@ -22,3 +22,11 @@ Local Go 1.25.5 Linux amd64. No remote configured and no VPS deployed.
   + built-in, built-in + external CSS, external layout + built-in style, and
   both external. All four passed. Production HTTPS and full browser security
   acceptance remain pending as previously noted.
+
+## v0.1.0 polish candidate
+
+- Module path, version/build metadata, CLI pagination and structured JSON failures implemented.
+- Bounded per-source failure limiter, trusted proxy configuration, storage readiness and publishing capacity checks implemented.
+- Deployment/configuration/CLI documentation, Agent workflow and Git/Docker ignore rules updated.
+- New CI steps cover cross-platform builds, disposable Compose lifecycle and HTTPS browser tests using a self-signed test-only certificate; tag release workflow builds binaries, checksums and versioned multi-arch container images.
+- Local Go tests, vet, race checks and native CLI lifecycle (publish, update, restart, rotate, delete) passed. Local environment lacked Docker and a usable Chromium binary; browser installation was blocked. CI is the validation path for those checks. Actual VPS deployment, rollback rehearsal and release tag are separate acceptance steps.

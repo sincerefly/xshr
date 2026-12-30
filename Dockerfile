@@ -3,7 +3,9 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -o /xshr ./cmd/xshr
+ARG VERSION=dev
+ARG COMMIT=unknown
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-X github.com/sincerefly/xshr/internal/cli.Version=${VERSION} -X github.com/sincerefly/xshr/internal/cli.Commit=${COMMIT}" -o /xshr ./cmd/xshr
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* && mkdir /data && chown 65532:65532 /data
 COPY --from=build /xshr /usr/local/bin/xshr
