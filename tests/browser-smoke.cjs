@@ -6,7 +6,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
     ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
   try {
     const options = { ignoreHTTPSErrors: process.env.XSHR_TEST_TLS === '1' };
-    const report = await browser.newPage(options);
+    const context = await browser.newContext(options);
+    const report = await context.newPage();
     if ((await report.goto(process.env.XSHR_REPORT_URL)).status() !== 200) throw Error('report');
     await report.locator('input').fill('alpha');
     if (await report.locator('tbody tr:visible').count() !== 1) throw Error('filter');
